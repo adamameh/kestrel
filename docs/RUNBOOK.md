@@ -86,3 +86,13 @@ Then load the keys (see "Load or rotate Alpaca keys").
 Known first-apply issues: if the project already has a Firestore database or
 App Engine app, `google_firestore_database` must be imported instead of created;
 newly enabled APIs can take a few minutes to propagate (re-run plan/apply).
+
+Firestore tainted after an API-propagation error (seen on the 2026-12-20 first
+apply): the create call failed while the API was still propagating, but the
+database was in fact created, so Terraform marked it tainted. The next plan
+would then try to REPLACE Firestore (delete protection blocks the destroy, but
+never apply a plan that replaces Firestore). Fix, owner only:
+1. Confirm the database exists (read-only):
+   `gcloud firestore databases describe --database='(default)' --project=kestrel-agent-518402`
+2. `terraform untaint google_firestore_database.default`
+3. `terraform plan` must show no changes before you do anything else.
