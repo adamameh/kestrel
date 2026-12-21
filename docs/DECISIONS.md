@@ -49,6 +49,7 @@ One line per non-obvious decision. Newest last.
 - 2026-12-20 Phase 3B: First full download (SIP, 2016-01-04..2026-12-18): 4,283,153 regular-hours bars, 689 requests. Known source gap: on 2016-02-22 QQQ and TLT have no bars 10:26-11:11 ET (46 min) while GLD and XLE traded through it; treated as a data-source gap, not market behaviour. Left as is (no imputation).
 - 2026-12-20 Phase 3B: TLT and GLD are thin at 1-minute (TLT 9,207 and GLD 5,829 O=H=L=C bars; 468 and 314 sessions with missing minutes). QQQ and XLE are dense.
 - 2026-12-20 Phase 3B: 663 bars on calendar-closed days were dropped, all in 2026 chunks (none in 2016-2025). Timezone bug ruled out (all kept bars 09:30-15:59 ET every year, DST correct). The manifest now records date, count, volume and ET time range per closed day; the 2026 re-run will identify them.
+- 2026-12-20 Phase 3B: Since Dec 2026 the SIP carries overnight-session trades (seen Sunday 21:00-23:59 ET). Bars are kept only inside Alpaca calendar sessions, so overnight and weekend prints never enter the lake.
 - 2026-12-20 Phase 3B: Research-lake bucket lifecycle: delete noncurrent object versions 30 days after they become noncurrent; live objects are never aged out.
 
 ## Follow-ups (open; tagged with the phase that must fix them)
@@ -58,11 +59,12 @@ One line per non-obvious decision. Newest last.
 - [Phase 3] Audit log storage: append-only sink (GCS bucket lock or BigQuery with no update/delete IAM) plus head hash stored outside the log under the governance SA; the in-memory log can be bypassed from inside Python.
 - [Phase 3] Kill-switch flags fail closed when missing: seed an explicit `false` flag for global and every team at bootstrap, and document it in RUNBOOK.
 - [Done, Phase 2] `kestrel_core/types.py` and `calendar.py` shadowed stdlib modules; renamed to domain_types.py and market_calendar.py.
-- [Phase 3B, partly done] AlpacaCalendarSource is built (kestrel_ingest.alpaca_calendar). Still open: snapshot the real 2026 calendar (`python -m kestrel_ingest calendar --start 2026-01-01 --end 2026-12-31 --out tests/fixtures/alpaca_calendar_2026.json`) and test the Phase 1 fixture holidays/early closes against it.
-- [Phase 3B] The Alpaca calendar endpoint's doc page returned 404 when checked; the parser assumes rows with date/open/close as "HH:MM". `probe` prints the Thanksgiving 2016 week to confirm before the full download.
-- [Phase 3B] Corporate actions: unverified whether start/end filter on ex_date or process_date; we query year by year and dedupe by id. Check TLT's monthly dividends appear in the table after the first download (probe prints 2024).
+- [Done, Phase 3B] Alpaca calendar verified: real 2026 snapshot (tests/fixtures/alpaca_calendar_2026.json, 251 sessions) equals the Phase 1 test fixture exactly (10 holidays, early closes Nov 27 and Dec 24); the fixture was missing 7 holidays and now lists all 10 (tests/core/test_calendar.py).
+- [Done, Phase 3B] Calendar response format confirmed: the real 2026 response parsed with the strict parser (date, "HH:MM" open/close).
+- [Done, Phase 3B] Corporate actions present after the full download: TLT 130 monthly, QQQ 45 and XLE 43 quarterly dividends, XLE 2-for-1 split 2025-12-05 (adjusted close continuous). Whether start/end filter on ex_date or process_date is still not known; the year-by-year query over the whole range covers both.
 - [Phase 4] TLT and GLD are thin at 1-minute: consider 5-minute bars for them (resampled from the 1m lake, no new download), and make cost/fill models account for stale 1m prints.
-- [Phase 3B] Identify the 663 closed-day bars from the 2026 re-run (manifest closed_days / report downloader_closed_day_detail) and decide whether 2026 off-session trading needs handling.
+- [Done, Phase 3B] The 663 closed-day bars were Sunday overnight-session trades on 2026-12-06 (331) and 2026-12-13 (332), 21:00-23:59 ET; correctly dropped. Re-run report clean.
+- [Phase 3C/8] Live ingest and the executor must apply the same calendar-session filter: the feed now carries overnight/Sunday prints that are not regular-session bars.
 - [Phase 4, first] Dividend (total-return) adjustment is not in the lake views; needed before any TLT/XLE research.
 - [Phase 6] Approver identity is caller-asserted; bind Principal to the IAP-authenticated identity.
 - [Phase 8] Wire kill switches (via classify_order), sizing and RiskBook into the executor.

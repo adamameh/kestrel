@@ -285,3 +285,16 @@ def test_fetch_corporate_actions_follows_pages() -> None:
     )
     assert [r["id"] for r in out] == ["a1", "d1"]
     assert len(fake.requests) == 2
+
+
+def test_real_alpaca_2026_snapshot_parses() -> None:
+    import json  # noqa: PLC0415
+    from pathlib import Path  # noqa: PLC0415
+
+    path = Path(__file__).resolve().parents[1] / "fixtures" / "alpaca_calendar_2026.json"
+    sessions = parse_calendar(json.loads(path.read_text())["sessions"])
+    assert len(sessions) == 251
+    assert [s.day for s in sessions if s.close == time(13, 0)] == [
+        date(2026, 11, 27),
+        date(2026, 12, 24),
+    ]
