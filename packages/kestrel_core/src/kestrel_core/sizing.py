@@ -15,8 +15,8 @@ from decimal import ROUND_FLOOR, Decimal, localcontext
 from enum import StrEnum
 from typing import Final
 
+from kestrel_core.domain_types import Direction, require_decimal
 from kestrel_core.errors import SizingError
-from kestrel_core.types import Direction, require_decimal
 
 __all__ = [
     "MAX_RISK_FRACTION",

@@ -23,8 +23,8 @@ from typing import Any, Final, Protocol
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 from kestrel_core.clock import Clock
+from kestrel_core.domain_types import UtcDatetime
 from kestrel_core.errors import AuditIntegrityError
-from kestrel_core.types import UtcDatetime
 
 __all__ = ["GENESIS_HASH", "AuditEntry", "AuditLog", "InMemoryAuditLog", "redact"]
 

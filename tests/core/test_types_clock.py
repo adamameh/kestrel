@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from kestrel_core.clock import FakeClock, SystemClock
-from kestrel_core.types import ensure_utc, require_decimal
+from kestrel_core.domain_types import ensure_utc, require_decimal
 
 
 def test_ensure_utc_rejects_naive() -> None:

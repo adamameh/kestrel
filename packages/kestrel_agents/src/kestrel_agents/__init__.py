@@ -1,1 +1,1 @@
-"""Kestrel agent runtime (Phase 2). Intentionally empty in Phase 0."""
+"""Kestrel agent runtime: orchestrator, tool pipeline, approvals wiring (Phase 2)."""

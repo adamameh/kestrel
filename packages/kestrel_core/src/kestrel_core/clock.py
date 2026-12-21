@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
-from kestrel_core.types import ensure_utc
+from kestrel_core.domain_types import ensure_utc
 
 __all__ = ["Clock", "FakeClock", "SystemClock"]
 

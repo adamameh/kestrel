@@ -16,8 +16,8 @@ from typing import Self
 
 from pydantic import BaseModel, ConfigDict, model_validator
 
+from kestrel_core.domain_types import BucketId, Symbol, require_decimal
 from kestrel_core.sizing import floor_div
-from kestrel_core.types import BucketId, Symbol, require_decimal
 
 __all__ = ["RiskBook", "RiskBucketConfig", "RiskCheckResult", "RiskDecision"]
 

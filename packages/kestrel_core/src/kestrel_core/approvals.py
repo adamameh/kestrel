@@ -25,9 +25,9 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 from kestrel_core.audit import AuditLog
 from kestrel_core.clock import Clock
+from kestrel_core.domain_types import UtcDatetime
 from kestrel_core.errors import ApprovalError
 from kestrel_core.registry import Registry
-from kestrel_core.types import UtcDatetime
 
 __all__ = [
     "DEFAULT_TTL",

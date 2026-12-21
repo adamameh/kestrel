@@ -1,6 +1,6 @@
 # Kestrel Runbook
 
-Status: Phase 1. No service runs and nothing trades yet. Sections marked
+Status: Phase 2. No service runs and nothing trades yet. Sections marked
 NOT BUILT describe where the procedure will live; do not rely on them.
 
 ## Halt all trading
@@ -18,6 +18,17 @@ How they behave:
   tightened stop, cancelling an entry order). Order kind is derived from position
   and order (`classify_order`); a flip through zero counts as an entry.
 - Every guard decision, halt and resume is written to the audit log.
+- Agent runtime (Phase 2, in-process only): the orchestrator refuses to start a
+  run for a halted team, and the runtime re-checks before every LLM step and
+  every tool call, so a halt stops a running agent at its next step. A halt also
+  blocks running an already-approved gated call; the approval stays unused.
+
+## Agent approvals (gated tool calls)
+LOGIC BUILT, NOT WIRED (Phase 2: in-memory queue, no UI until Phase 6).
+- A gated call ends the run as `waiting_approval`; the tool has not run.
+- The request shows the tool, its args, the agent's reason, and earlier tool
+  results marked untrusted. Read those for prompt injection before approving.
+- Reject, or let it expire (24h), and the tool never runs.
 
 ## Flatten all positions
 NOT BUILT (Phase 8). Until then there is no executor and no positions.

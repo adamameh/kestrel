@@ -21,9 +21,9 @@ from zoneinfo import ZoneInfo
 
 from kestrel_core.audit import AuditLog
 from kestrel_core.clock import Clock
+from kestrel_core.domain_types import ensure_utc, require_decimal
 from kestrel_core.errors import BudgetExceeded
 from kestrel_core.registry import AgentSpec, Registry
-from kestrel_core.types import ensure_utc, require_decimal
 
 __all__ = [
     "DEFAULT_BUDGET_TZ",

@@ -6,13 +6,13 @@ from datetime import UTC, date, datetime, time, timedelta
 
 import pytest
 
-from kestrel_core.calendar import (
+from kestrel_core.errors import CalendarDataError
+from kestrel_core.market_calendar import (
     CalendarSnapshot,
     MarketCalendar,
     SessionSpec,
     StaticCalendarSource,
 )
-from kestrel_core.errors import CalendarDataError
 
 HOLIDAYS = {date(2026, 7, 3), date(2026, 11, 26), date(2026, 12, 25)}
 EARLY = {date(2026, 11, 27), date(2026, 12, 24)}

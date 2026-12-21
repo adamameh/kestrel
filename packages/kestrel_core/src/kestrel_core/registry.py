@@ -17,8 +17,8 @@ from typing import Any, Final
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from kestrel_core.domain_types import AgentId, TeamId
 from kestrel_core.errors import RegistryError
-from kestrel_core.types import AgentId, TeamId
 
 __all__ = [
     "RESERVED_TOOL_PREFIXES",

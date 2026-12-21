@@ -1,7 +1,7 @@
 [project]
 name = "kestrel-agents"
 version = "0.0.0"
-description = "Kestrel agent runtime (Phase 2). Intentionally empty in Phase 0."
+description = "Kestrel agent runtime: orchestrator, tool pipeline, approvals wiring."
 requires-python = ">=3.12,<3.13"
 dependencies = ["kestrel-core"]
 

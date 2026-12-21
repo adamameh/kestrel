@@ -8,6 +8,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from kestrel_core.domain_types import Direction
 from kestrel_core.errors import SizingError
 from kestrel_core.sizing import (
     MAX_RISK_FRACTION,
@@ -15,7 +16,6 @@ from kestrel_core.sizing import (
     SizingConstraints,
     size_position,
 )
-from kestrel_core.types import Direction
 
 D = Decimal
 

@@ -19,8 +19,8 @@ from datetime import date, datetime, time, timedelta
 from typing import Final, Protocol
 from zoneinfo import ZoneInfo
 
+from kestrel_core.domain_types import ensure_utc
 from kestrel_core.errors import CalendarDataError
-from kestrel_core.types import ensure_utc
 
 __all__ = [
     "EXCHANGE_TZ",
