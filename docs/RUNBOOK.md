@@ -52,6 +52,14 @@ under `entries/`, 90-day retention (NOT locked; lock decision before Phase 11).
   --impersonate-service-account=kst-governance@<project>.iam.gserviceaccount.com`
   yourself, then add `--write`. It refuses to write if verification fails.
 
+## Phase 3C cloud state (2026-12-22, reported by owner)
+- `terraform apply`: 12 added, 0 destroyed. Firestore databases kestrel-control and
+  kestrel-runtime, buckets kestrel-agent-518402-kestrel-audit-log and
+  kestrel-agent-518402-kestrel-audit-head exist.
+- Kill switches seeded (`seed_kill_switches.py --apply`): global, research, web,
+  trading, opportunities, each `halted=false`.
+- `scripts/smoke_stores.py`: ALL OK.
+
 ## Smoke test of the stores (owner, after apply)
 `uv run python scripts/smoke_stores.py` (env as above). Touches only `smoke-*`
 docs (deleted afterwards) and `smoke/<id>/` audit objects (kept until retention
