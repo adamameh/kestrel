@@ -341,6 +341,23 @@ def test_secrets_have_deletion_protection() -> None:
     assert b["for_each"] == "${local.secrets}"
 
 
+EXPECTED_APIS = [
+    "cloudresourcemanager.googleapis.com",
+    "iam.googleapis.com",
+    "firestore.googleapis.com",
+    "storage.googleapis.com",
+    "secretmanager.googleapis.com",
+    "monitoring.googleapis.com",
+    "logging.googleapis.com",
+    "policytroubleshooter.googleapis.com",
+]
+
+
+def test_enabled_apis_are_exactly_the_expected_ones() -> None:
+    listed = ", ".join(f'"{a}"' for a in EXPECTED_APIS)
+    assert local("apis") == f"${{toset([{listed}])}}"
+
+
 def test_scheduler_and_run_apis_not_enabled() -> None:
     apis = local("apis")
     assert "cloudscheduler.googleapis.com" not in apis

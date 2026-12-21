@@ -12,6 +12,7 @@ locals {
     "secretmanager.googleapis.com",
     "monitoring.googleapis.com",
     "logging.googleapis.com",
+    "policytroubleshooter.googleapis.com", # read-only IAM checks (Phase 3C follow-up)
   ])
 
   # One least-privilege identity per service and per agent team (CLAUDE.md).
