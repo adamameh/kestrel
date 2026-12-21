@@ -98,6 +98,8 @@ KESTREL_MODE=paper KESTREL_GCP_PROJECT_ID=kestrel-agent-518402 \
   uv run python -m scripts.send_test_alert --yes
 ```
   Output is only "test alert sent (HTTP 200)" or "NOT sent: <status/reason>".
+  2026-12-21 (reported by owner): webhook stored in `kestrel-slack-alerts-webhook`;
+  one [TEST] alert delivered, HTTP 200, verified in the channel.
 - Mute alerts: there is no deployed sender yet. Once deployed, disable the
   current secret version (`gcloud secrets versions disable <V> --secret=kestrel-slack-alerts-webhook`);
   the sender then fails to load and alerts go only to stderr/audit. Muting alerts
