@@ -22,7 +22,8 @@ locals {
     "ops-control-viewer"          = { sa = "svc-ops", role = "roles/datastore.viewer", db = "control" }
   }
 
-  audit_retention_seconds = 90 * 24 * 60 * 60 # 90 days, NOT locked (lock decision before Phase 11)
+  audit_retention_seconds   = 90 * 24 * 60 * 60 # 90 days, NOT locked (lock decision before Phase 11)
+  audit_soft_delete_seconds = 30 * 24 * 60 * 60 # 30 days
 
   # Bucket-level grants. objectCreator cannot delete or overwrite; together with
   # if_generation_match=0 an entry can only ever be created once.
@@ -81,6 +82,15 @@ resource "google_storage_bucket" "audit_log" {
     is_locked        = false
   }
 
+  # Deleted objects stay recoverable for 30 days (default is 7).
+  soft_delete_policy {
+    retention_duration_seconds = local.audit_soft_delete_seconds
+  }
+
+  lifecycle {
+    prevent_destroy = true
+  }
+
   labels = {
     app = "kestrel"
   }
@@ -99,6 +109,10 @@ resource "google_storage_bucket" "audit_head" {
   # head.json is overwritten by governance; keep every previous checkpoint.
   versioning {
     enabled = true
+  }
+
+  lifecycle {
+    prevent_destroy = true
   }
 
   labels = {

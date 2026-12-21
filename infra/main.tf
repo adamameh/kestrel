@@ -133,6 +133,10 @@ resource "google_storage_bucket" "research_lake" {
     app = "kestrel"
   }
 
+  lifecycle {
+    prevent_destroy = true
+  }
+
   depends_on = [google_project_service.apis]
 }
 
