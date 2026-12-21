@@ -7,10 +7,6 @@ locals {
   apis = toset([
     "cloudresourcemanager.googleapis.com",
     "iam.googleapis.com",
-    "run.googleapis.com",
-    "cloudscheduler.googleapis.com",
-    "pubsub.googleapis.com",
-    "bigquery.googleapis.com",
     "firestore.googleapis.com",
     "storage.googleapis.com",
     "secretmanager.googleapis.com",
@@ -19,7 +15,8 @@ locals {
   ])
 
   # One least-privilege identity per service and per agent team (CLAUDE.md).
-  # NO IAM bindings in Phase 0: each binding is added with the phase that needs it.
+  # IAM is added only with the phase that needs it. Phase 3A: secret-level
+  # secretAccessor members only (see the reader resource). No project-level IAM.
   service_accounts = {
     "svc-ingest"         = "Ingest service"
     "svc-executor"       = "Deterministic executor (paper). Only identity that will read broker keys."
@@ -36,11 +33,16 @@ locals {
   }
 
   # Secret Manager entries: NAMES ONLY. No versions/values are created here.
-  # Values are added by hand: `gcloud secrets versions add <name> --data-file=-`.
-  secrets = toset([
-    "alpaca-paper-key-id",
-    "alpaca-paper-secret-key",
-  ])
+  # Values are added by hand with a hidden prompt (see docs/RUNBOOK.md).
+  # Each secret maps to the ONE service account allowed to read it.
+  #   alpaca-paper-*: paper TRADING keys -> executor only (sole order placer).
+  #   alpaca-data-*:  separate paper account used for market data only -> ingest.
+  secrets = {
+    "alpaca-paper-key-id"     = "svc-executor"
+    "alpaca-paper-secret-key" = "svc-executor"
+    "alpaca-data-key-id"      = "svc-ingest"
+    "alpaca-data-secret-key"  = "svc-ingest"
+  }
 }
 
 resource "google_project_service" "apis" {
@@ -63,10 +65,12 @@ resource "google_service_account" "sa" {
 resource "google_secret_manager_secret" "secret" {
   for_each = local.secrets
 
-  secret_id = each.value
+  secret_id           = each.key
+  deletion_protection = true
   labels = {
-    app  = "kestrel"
-    mode = "paper"
+    app    = "kestrel"
+    mode   = "paper"
+    reader = each.value
   }
 
   replication {
@@ -78,6 +82,15 @@ resource "google_secret_manager_secret" "secret" {
   }
 
   depends_on = [google_project_service.apis]
+}
+
+# Secret-level (never project-level) read access: one reader per secret.
+resource "google_secret_manager_secret_iam_member" "reader" {
+  for_each = local.secrets
+
+  secret_id = google_secret_manager_secret.secret[each.key].secret_id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.sa[each.value].email}"
 }
 
 resource "google_firestore_database" "default" {
@@ -109,26 +122,4 @@ resource "google_storage_bucket" "research_lake" {
   depends_on = [google_project_service.apis]
 }
 
-resource "google_bigquery_dataset" "market" {
-  dataset_id                 = "kestrel_market"
-  location                   = var.region
-  description                = "Kestrel live market bars (ingest). Tables are added in Phase 3."
-  delete_contents_on_destroy = false
-
-  labels = {
-    app = "kestrel"
-  }
-
-  depends_on = [google_project_service.apis]
-}
-
-resource "google_pubsub_topic" "bars_raw" {
-  name                       = "bars-raw"
-  message_retention_duration = "86400s"
-
-  labels = {
-    app = "kestrel"
-  }
-
-  depends_on = [google_project_service.apis]
-}
+# Deferred to Phase 3B: BigQuery dataset, Pub/Sub topics, Cloud Run, Scheduler.

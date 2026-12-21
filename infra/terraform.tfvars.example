@@ -1,3 +1,3 @@
-# Copy to terraform.tfvars (gitignored) and fill in.
-project_id = "REPLACE-ME"
+# Copy to terraform.tfvars (gitignored).
+project_id = "kestrel-agent-518402"
 region     = "us-central1"

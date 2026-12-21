@@ -36,6 +36,7 @@ One line per non-obvious decision. Newest last.
 - 2026-12-20 Phase 2: A tool is gated if its name or its gate_as label requires approval (agent gated_actions or ALWAYS_GATED). Resume re-checks kill switch, allowlist and budget, then consumes the approval, then runs once and continues the LLM loop.
 - 2026-12-20 Phase 2: The orchestrator checks the team kill switch before creating a run, so a halted team makes no LLM call and creates no run; the runtime also checks before every LLM step and every tool call.
 - 2026-12-20 Phase 2: Run state is in memory and a run must be driven by one caller at a time; persistent, concurrency-safe run state moves with the Firestore stores to Phase 3.
+- 2026-12-20 Phase 3A: First apply is minimal: APIs, service accounts, 4 secret slots (no values), Firestore, research-lake bucket. Pub/Sub, BigQuery and the run/scheduler APIs are deferred to 3B. Market data uses a SEPARATE Alpaca paper account (alpaca-data-*) readable only by svc-ingest; trading keys (alpaca-paper-*) are readable only by svc-executor. IAM is per-secret, never project-level; a pytest guards this.
 
 ## Follow-ups (open; tagged with the phase that must fix them)
 
@@ -54,3 +55,7 @@ One line per non-obvious decision. Newest last.
 - [Phase 6] Human-facing approval view for gated calls: render payload and prior_tool_results with textContent only (they contain untrusted text).
 - [Phase 3] Audit outage must never be silent: if an audit append fails, write the failure (actor, action, run_id, error type; no secrets) to a fallback local log or stderr before failing closed.
 - [Phase 3] Concurrent resume of one run must be impossible once storage is real: claim the run and consume the approval atomically (one transaction), with a forced-interleaving test proving a second resume cannot run the tool.
+- [Phase 3B] The data-only Alpaca account can still place paper orders with its keys; ingest code must use only the market-data client (add a test that ingest never imports a trading client).
+- [Phase 3B] Research-lake bucket is versioned with no lifecycle rule: add a rule deleting noncurrent versions (or keep newest K) before the SIP downloader runs, to bound storage cost.
+- [Phase 8] Firestore point-in-time recovery is off (cost). Revisit before the executor persists breaker and kill-switch state.
+- [Phase 8] Google provider is pinned only to `~> 6.0`; the committed .terraform.lock.hcl fixes the exact version. Tighten the constraint before the executor's infra lands.

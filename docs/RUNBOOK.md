@@ -34,14 +34,24 @@ LOGIC BUILT, NOT WIRED (Phase 2: in-memory queue, no UI until Phase 6).
 NOT BUILT (Phase 8). Until then there is no executor and no positions.
 Manual fallback for the paper account: the Alpaca paper dashboard.
 
-## Rotate Alpaca paper keys (only once a GCP project exists)
-1. Generate new paper keys in the Alpaca paper dashboard.
-2. Add a new version (value read from stdin, never on the command line):
-   `gcloud secrets versions add alpaca-paper-key-id --data-file=-`
-   `gcloud secrets versions add alpaca-paper-secret-key --data-file=-`
-3. Restart consumers (Phase 8+), confirm health, then disable the old versions:
-   `gcloud secrets versions disable <OLD_VERSION> --secret=<name>`
-4. Revoke the old keys in Alpaca.
+## Load or rotate Alpaca keys (owner only, by hand)
+Two separate Alpaca paper accounts, four secrets, one reader each:
+- `alpaca-paper-key-id`, `alpaca-paper-secret-key`: trading account, readable only by `svc-executor`.
+- `alpaca-data-key-id`, `alpaca-data-secret-key`: data-only account, readable only by `svc-ingest`.
+- The project Owner (you) can also read them. Agents and the Command Center never can.
+
+Hidden prompt (zsh). The value is never echoed, never on the command line or in
+history, never in a file; `printf` is a builtin so it never appears in `ps`:
+```sh
+for s in alpaca-paper-key-id alpaca-paper-secret-key alpaca-data-key-id alpaca-data-secret-key; do
+  read -rs "v?Value for $s: "; echo
+  printf '%s' "$v" | gcloud secrets versions add "$s" --data-file=- --project=kestrel-agent-518402
+  unset v
+done
+```
+Check without revealing: `gcloud secrets versions list <name> --project=kestrel-agent-518402`.
+To rotate: run the loop again with new keys, restart consumers (Phase 3B+), then
+`gcloud secrets versions disable <OLD_VERSION> --secret=<name>` and revoke the old keys in Alpaca.
 
 ## GitHub repository
 Intended repo: `kestrel`, **private**. It does not exist yet. The owner creates
@@ -51,31 +61,27 @@ it and pushes; agents do not create repos or push.
 - Code: revert the commit on main; CI must pass before any deploy (deploys need owner approval).
 - Infra: revert the Terraform change, `terraform plan`, review, then `apply` (owner only).
 
-## Later: when I have a GCP project
-There is no GCP project yet. Nothing in this section has been run. Every
-command here except `terraform plan` changes cloud state and is run only by the
-owner, by hand.
+## GCP bootstrap (project kestrel-agent-518402, us-central1)
+Every command here changes cloud state, except `terraform plan`. Only the owner
+runs them, by hand.
 
 ```sh
-export PATH="$HOME/.local/bin:$PATH"
 gcloud auth application-default login
+gcloud auth application-default set-quota-project kestrel-agent-518402
 
 # One-time Terraform state bucket, created by hand outside Terraform:
-gcloud storage buckets create gs://YOUR_PROJECT-kestrel-tfstate --project=YOUR_PROJECT \
+gcloud storage buckets create gs://kestrel-agent-518402-tfstate --project=kestrel-agent-518402 \
   --location=us-central1 --uniform-bucket-level-access --public-access-prevention
-gcloud storage buckets update gs://YOUR_PROJECT-kestrel-tfstate --versioning
+gcloud storage buckets update gs://kestrel-agent-518402-tfstate --versioning
 
 cd infra
-cp backend.hcl.example backend.hcl            # fill in bucket
-cp terraform.tfvars.example terraform.tfvars  # fill in project_id
-terraform init -reconfigure -backend-config=backend.hcl
-terraform plan -out=tfplan                    # review carefully
-terraform apply tfplan
-
-# Paper key values: paste the value, then Ctrl-D. Never put it on the command line.
-gcloud secrets versions add alpaca-paper-key-id --data-file=-
-gcloud secrets versions add alpaca-paper-secret-key --data-file=-
+cp backend.hcl.example backend.hcl
+cp terraform.tfvars.example terraform.tfvars
+terraform init -backend-config=backend.hcl
+terraform plan -out=tfplan        # share the output for review before apply
+terraform apply tfplan            # owner only, after review
 ```
+Then load the keys (see "Load or rotate Alpaca keys").
 
 Known first-apply issues: if the project already has a Firestore database or
 App Engine app, `google_firestore_database` must be imported instead of created;

@@ -18,6 +18,7 @@ gha-creds-*.json
 *.tfstate.*
 *.tfplan
 tfplan
+tfplan.txt
 crash.log
 crash.*.log
 *.tfvars

@@ -1,3 +1,3 @@
-# Copy to backend.hcl (gitignored) and fill in.
-bucket = "REPLACE-ME-kestrel-tfstate"
+# Copy to backend.hcl (gitignored).
+bucket = "kestrel-agent-518402-tfstate"
 prefix = "kestrel/infra"
