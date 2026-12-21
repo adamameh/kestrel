@@ -52,3 +52,5 @@ One line per non-obvious decision. Newest last.
 - [Phase 5] Real LLM client behind LLMClient (no keys in code; Secret Manager name only), with per-call cost from the provider's usage fields, not estimates.
 - [Phase 5] Per-agent service accounts are declared in the registry but not yet enforced at runtime (everything runs in one process); bind tool handlers to their SA when tools touch cloud resources.
 - [Phase 6] Human-facing approval view for gated calls: render payload and prior_tool_results with textContent only (they contain untrusted text).
+- [Phase 3] Audit outage must never be silent: if an audit append fails, write the failure (actor, action, run_id, error type; no secrets) to a fallback local log or stderr before failing closed.
+- [Phase 3] Concurrent resume of one run must be impossible once storage is real: claim the run and consume the approval atomically (one transaction), with a forced-interleaving test proving a second resume cannot run the tool.
