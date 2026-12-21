@@ -2,8 +2,9 @@
 
 Rules this module enforces (CLAUDE.md hard rules 1 and 2):
 
-* PAPER is the only trading mode that exists before Phase 11. A LIVE value is
-  rejected at parse time, so no live code path can be selected by config.
+* The mode must be set explicitly: ``KESTREL_MODE=paper``. Unset, empty, or
+  any other value refuses to start. PAPER is the only mode that exists before
+  Phase 11, so no live code path can be selected by config.
 * The broker URL must be the Alpaca *paper* host. This is an allowlist, not a
   blocklist: any other host, scheme, port, credentials, or path is refused.
 * Secrets are never held here. Settings carry only Secret Manager *names*
@@ -83,7 +84,8 @@ class Settings(BaseSettings):
         hide_input_in_errors=True,
     )
 
-    mode: TradingMode = TradingMode.PAPER
+    # Required, no default: the process must be told its mode explicitly.
+    mode: TradingMode
     gcp_project_id: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9-]{4,28}[a-z0-9]$")
     gcp_region: str = "us-central1"
     broker_base_url: str = PAPER_BROKER_BASE_URL

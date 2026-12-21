@@ -21,23 +21,32 @@ FAKE_SECRET_VALUE = "PKTESTVALUE0123456789XYZ"  # shaped like a key id; not a re
 
 
 @pytest.fixture(autouse=True)
-def _clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
+def _paper_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Start every test from a clean env with the explicit paper mode set."""
     for key in list(os.environ):
         if key.startswith("KESTREL_"):
             monkeypatch.delenv(key)
+    monkeypatch.setenv("KESTREL_MODE", "paper")
 
 
-def test_defaults_are_paper() -> None:
+def test_unset_mode_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("KESTREL_MODE")
+    with pytest.raises(ModeAssertionError):
+        load_settings()
+
+
+def test_unset_mode_refused_on_direct_construction(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("KESTREL_MODE")
+    with pytest.raises(ValueError, match="mode"):
+        Settings()
+
+
+def test_explicit_paper_mode_accepted_with_paper_defaults() -> None:
     s = load_settings()
     assert s.mode is TradingMode.PAPER
     assert s.broker_base_url == PAPER_BROKER_BASE_URL
     assert s.alpaca_key_id_secret.name == "alpaca-paper-key-id"
     assert s.alpaca_secret_key_secret.name == "alpaca-paper-secret-key"
-
-
-def test_explicit_paper_mode_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("KESTREL_MODE", "paper")
-    assert load_settings().mode is TradingMode.PAPER
 
 
 def test_live_is_not_a_mode() -> None:
@@ -86,7 +95,7 @@ def test_non_paper_secret_name_refused(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_direct_construction_also_asserts() -> None:
     with pytest.raises(ModeAssertionError):
-        Settings(broker_base_url=f"https://{LIVE_HOST_FIXTURE}")
+        Settings(mode=TradingMode.PAPER, broker_base_url=f"https://{LIVE_HOST_FIXTURE}")
 
 
 def test_secret_value_in_name_field_is_rejected_and_not_echoed(
