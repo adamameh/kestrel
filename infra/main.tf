@@ -16,7 +16,9 @@ locals {
 
   # One least-privilege identity per service and per agent team (CLAUDE.md).
   # IAM is added only with the phase that needs it. Phase 3A: secret-level
-  # secretAccessor members only (see the reader resource). No project-level IAM.
+  # secretAccessor members only (see the reader resource). Phase 3C: bucket-level
+  # audit grants and Firestore grants conditioned on one database (safety_stores.tf).
+  # No unconditioned project-level IAM.
   service_accounts = {
     "svc-ingest"         = "Ingest service"
     "svc-executor"       = "Deterministic executor (paper). Only identity that will read broker keys."

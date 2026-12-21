@@ -4,7 +4,9 @@ Text-based (no HCL parser dependency, and no terraform is run here). It checks:
 - nothing that runs on a schedule or serves traffic (Scheduler, Cloud Run, Pub/Sub,
   BigQuery) until Phase 3B,
 - no secret values (secret versions) in Terraform,
-- no project-level or authoritative IAM; the only IAM is per-secret members,
+- no authoritative IAM; project-level members only for Firestore roles, each
+  conditioned on exactly one named database (Phase 3C); otherwise per-secret and
+  per-bucket members,
 - each Alpaca secret is readable by exactly one service account, the expected one,
 - no secret name refers to live trading (hard rule 1).
 """
@@ -24,8 +26,12 @@ FORBIDDEN_PREFIXES = (
     "google_cloud_scheduler",
     "google_pubsub",
     "google_bigquery",
-    "google_project_iam",
+    "google_project_iam_policy",
+    "google_project_iam_binding",
+    "google_project_iam_audit_config",
     "google_organization_iam",
+    "google_storage_bucket_iam_policy",
+    "google_storage_bucket_iam_binding",
     "google_secret_manager_secret_version",
 )
 
@@ -63,9 +69,96 @@ def test_no_scheduled_or_serving_resources_and_no_secret_values() -> None:
     assert bad == []
 
 
-def test_only_iam_is_per_secret_member() -> None:
+def test_only_iam_is_per_resource_or_conditioned_member() -> None:
     iam = {t for t in _resource_types() if "_iam_" in t}
-    assert iam == {"google_secret_manager_secret_iam_member"}
+    assert iam == {
+        "google_secret_manager_secret_iam_member",
+        "google_storage_bucket_iam_member",
+        "google_project_iam_member",
+    }
+
+
+def _block(rtype: str, name: str) -> str:
+    text = _tf_text()
+    m = re.search(
+        rf'resource\s+"{rtype}"\s+"{name}"\s*\{{(.*?)^\}}', text, re.MULTILINE | re.DOTALL
+    )
+    assert m, f"{rtype}.{name} not found"
+    return m.group(1)
+
+
+def _locals_map(name: str) -> str:
+    text = (INFRA / "safety_stores.tf").read_text()
+    m = re.search(rf"^\s*{name}\s*=\s*\{{(.*?)^\s*\}}", text, re.MULTILINE | re.DOTALL)
+    assert m, f"local {name} not found"
+    return m.group(1)
+
+
+def test_project_iam_is_only_conditioned_firestore_access() -> None:
+    assert len(RESOURCE.findall(_tf_text())) > 0
+    names = [n for t, n in RESOURCE.findall(_tf_text()) if t == "google_project_iam_member"]
+    assert names == ["firestore_db"]
+    body = _block("google_project_iam_member", "firestore_db")
+    assert "for_each = local.firestore_access" in body
+    assert re.search(r"condition\s*\{", body)
+    assert "resource.name ==" in body
+    assert "local.firestore_dbs[each.value.db]" in body
+
+
+EXPECTED_FIRESTORE_ACCESS = {
+    ("orchestrator", "roles/datastore.user", "runtime"),
+    ("orchestrator", "roles/datastore.viewer", "control"),
+    ("svc-ops", "roles/datastore.viewer", "control"),
+}
+
+
+def test_firestore_grants_are_exactly_the_expected_ones() -> None:
+    rows = re.findall(
+        r'sa\s*=\s*"([^"]+)",\s*role\s*=\s*"([^"]+)",\s*db\s*=\s*"([^"]+)"',
+        _locals_map("firestore_access"),
+    )
+    assert set(rows) == EXPECTED_FIRESTORE_ACCESS
+    assert len(rows) == len(EXPECTED_FIRESTORE_ACCESS)
+    # Nobody but the owner can write the control database (kill switches, decisions).
+    assert not [r for r in rows if r[2] == "control" and r[1] != "roles/datastore.viewer"]
+
+
+EXPECTED_AUDIT_ACCESS = {
+    ("log", "orchestrator", "roles/storage.objectCreator"),
+    ("log", "orchestrator", "roles/storage.objectViewer"),
+    ("log", "governance", "roles/storage.objectViewer"),
+    ("head", "governance", "roles/storage.objectUser"),
+    ("head", "orchestrator", "roles/storage.objectViewer"),
+}
+
+
+def test_audit_bucket_grants_never_allow_delete_on_the_log() -> None:
+    rows = re.findall(
+        r'bucket\s*=\s*"([^"]+)",\s*sa\s*=\s*"([^"]+)",\s*role\s*=\s*"([^"]+)"',
+        _locals_map("audit_bucket_access"),
+    )
+    assert set(rows) == EXPECTED_AUDIT_ACCESS
+    log_roles = {r[2] for r in rows if r[0] == "log"}
+    assert log_roles <= {"roles/storage.objectCreator", "roles/storage.objectViewer"}
+    head_writers = {r[1] for r in rows if r[0] == "head" and r[2] != "roles/storage.objectViewer"}
+    assert head_writers == {"governance"}
+
+
+def test_audit_log_bucket_has_unlocked_90_day_retention_and_is_private() -> None:
+    text = (INFRA / "safety_stores.tf").read_text()
+    assert re.search(r"audit_retention_seconds\s*=\s*90 \* 24 \* 60 \* 60", text)
+    body = _block("google_storage_bucket", "audit_log")
+    assert re.search(r"retention_period\s*=\s*local.audit_retention_seconds", body)
+    assert re.search(r"is_locked\s*=\s*false", body)  # lock decision is before Phase 11
+    assert 'public_access_prevention    = "enforced"' in body
+    assert "force_destroy               = false" in body
+    assert "lifecycle_rule" not in body  # nothing deletes audit entries
+
+
+def test_named_databases_are_delete_protected() -> None:
+    body = _block("google_firestore_database", "safety")
+    assert 'delete_protection_state = "DELETE_PROTECTION_ENABLED"' in body
+    assert 'deletion_policy         = "ABANDON"' in body
 
 
 def test_each_secret_has_exactly_the_expected_single_reader() -> None:

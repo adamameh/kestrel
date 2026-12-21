@@ -9,6 +9,7 @@ members = [
     "kestrel-command-center",
     "kestrel-core",
     "kestrel-executor",
+    "kestrel-gcp",
     "kestrel-ingest",
     "kestrel-ops",
     "kestrel-research",
@@ -336,6 +337,36 @@ wheels = [
 ]
 
 [[package]]
+name = "google-cloud-core"
+version = "2.9.2"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "google-api-core" },
+    { name = "google-auth" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/24/ef/bfeba5c01ed5cff4b768c98f1911fa568eaef15ef5785813123ce67d71ff/google_cloud_core-2.9.2.tar.gz", hash = "sha256:e89f2fc35ceae247803940c17fec20ee447a270f4f945a1d44c708c392adf49b", size = 47203, upload-time = "2026-12-15T19:27:25.491Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/1c/76/bd3cf09cc3e5f82d2276fde7865b3c82ea3f1df90db8541429f08ba633b3/google_cloud_core-2.9.2-py3-none-any.whl", hash = "sha256:d4e66eff6820044cf239ee5782eaa3f21f39833fab8061c2ac811141efbbd23a", size = 36576, upload-time = "2026-12-15T19:27:06.735Z" },
+]
+
+[[package]]
+name = "google-cloud-firestore"
+version = "2.34.3"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "google-api-core", extra = ["grpc"] },
+    { name = "google-auth" },
+    { name = "google-cloud-core" },
+    { name = "grpcio" },
+    { name = "proto-plus" },
+    { name = "protobuf" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/6a/38/38c487533cadf62e84f63b86484e21563c0b28e3312c6a1bfc832338b77b/google_cloud_firestore-2.34.3.tar.gz", hash = "sha256:d4f28bd3781893da22415a32f1bd70ae5f4c6dfa9638585eed6121007813caff", size = 677903, upload-time = "2026-12-10T20:57:58.064Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/0b/6c/6973f81eda646eea59818c5f9353fd2a4bedde39119f8b8f7098bb6e6919/google_cloud_firestore-2.34.3-py3-none-any.whl", hash = "sha256:177ddf21154344e4917e41bdb93e225605b9f5fe0c62f446359c9ed5a48dea33", size = 445564, upload-time = "2026-12-10T20:57:56.721Z" },
+]
+
+[[package]]
 name = "google-cloud-secret-manager"
 version = "2.34.0"
 source = { registry = "https://pypi.org/simple" }
@@ -350,6 +381,48 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/a8/b5/e0860433aff0712e8763380ca614433d2cb76c4ed61be155039fb274de38/google_cloud_secret_manager-2.34.0.tar.gz", hash = "sha256:c984bc48ae7ccdb2d2529746223c12398996e63cbe510341f56389c9897e8120", size = 350289, upload-time = "2026-12-07T19:50:20.91Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/b6/53/ac44dec8f1a99703dea676eb2bf4d559ba3df292a4606e05f67ee4fca16b/google_cloud_secret_manager-2.34.0-py3-none-any.whl", hash = "sha256:e6ef56ee1965e301822b8b873df947bdbcebeb4b99e7fd7f1576dd014f80b2f6", size = 284593, upload-time = "2026-12-07T19:49:49.677Z" },
+]
+
+[[package]]
+name = "google-cloud-storage"
+version = "3.18.2"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "google-api-core" },
+    { name = "google-auth" },
+    { name = "google-cloud-core" },
+    { name = "google-crc32c" },
+    { name = "google-resumable-media" },
+    { name = "requests" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/23/43/32b078a4c2ff5f4583c072486e8b517eea81558f8620f71e2818b0030504/google_cloud_storage-3.18.2.tar.gz", hash = "sha256:18ca009b2b2d620a392651b66417d52e8111a6a14ecfdf5374f237d3463bca14", size = 17376960, upload-time = "2026-12-17T06:48:00.546Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/eb/36/11ae311d08766f056e3619a6609273765bdf21c55b2683e6a5b009bc779d/google_cloud_storage-3.18.2-py3-none-any.whl", hash = "sha256:dd34504c126b0bbbd6111b2377dd61aa338a95d31347b523a644821a1b634467", size = 350742, upload-time = "2026-12-17T06:47:58.83Z" },
+]
+
+[[package]]
+name = "google-crc32c"
+version = "1.9.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/3d/2c/7a6e9b59ba15f0a11d0c71939c436732710a4227c01dd78b713802276d1e/google_crc32c-1.9.1.tar.gz", hash = "sha256:e47d676744bbfbabe31c9d05f3edb826456b0f38a2522709c10f75975c628c08", size = 17396, upload-time = "2026-12-04T01:26:58.157Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/4b/4c/7a7c3e96f2e72382ff2e60cdaafc0c3644079b388141e7c45228a625f30f/google_crc32c-1.9.1-cp312-cp312-macosx_12_0_arm64.whl", hash = "sha256:cbd73c88f95df2c78e8ed9189c70c32d9fd4660906268767ebd0937a0e4dfc6b", size = 32809, upload-time = "2026-12-04T01:26:47.687Z" },
+    { url = "https://files.pythonhosted.org/packages/24/c8/39979ccc44db75eeb8e137a7fe901a1d39a153c0cb7416bf2c29bac2f693/google_crc32c-1.9.1-cp312-cp312-macosx_12_0_x86_64.whl", hash = "sha256:7ba392e652c141fd2e3af4c068e398521219ac8870f5f515b0e5338d51db84a9", size = 32648, upload-time = "2026-12-04T01:26:46.705Z" },
+    { url = "https://files.pythonhosted.org/packages/d2/b9/a886af65554d7822b539db9ca002a09f7a46e46f89954340e5cbf744fa7d/google_crc32c-1.9.1-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:9d97071f0e4d2b148a17c090a64c613ea28b89bd29332c7c4a2233423f1ae3d2", size = 39751, upload-time = "2026-12-04T01:26:45.733Z" },
+    { url = "https://files.pythonhosted.org/packages/4d/35/0e41f0f35471ac3cedbc40e18963df05cdd46f8c2fb5939b500c3c0b123b/google_crc32c-1.9.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:b2372ace4ce7947677e4fed33d779f6453f8f924ba55091ece544048c026a02d", size = 38207, upload-time = "2026-12-04T01:26:44.805Z" },
+    { url = "https://files.pythonhosted.org/packages/ce/e9/28b2dc36dd795941e40846109e9770f3cb7c8b93333ceab6ebd0c6842d7f/google_crc32c-1.9.1-cp312-cp312-win_amd64.whl", hash = "sha256:0064698c7e3610f6ddbe957095891bea4b17cc74a72fa0f080c91938eb823f90", size = 35834, upload-time = "2026-12-04T01:26:43.835Z" },
+]
+
+[[package]]
+name = "google-resumable-media"
+version = "2.11.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "google-crc32c" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/68/e8/500ea386c014d8178601b2667ab1be112580e2cdfda1b2a06a7084ba523e/google_resumable_media-2.11.1.tar.gz", hash = "sha256:e00ecb2af9297fcd49a5b5fd444130f62b3b239f93ced529d61c0046d022e0af", size = 2165211, upload-time = "2026-12-15T19:27:15.191Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/b7/5f/020193ff5bbe44d7a6024d52470df4fa3e8d5b30eec4fb659809f0aa6ba1/google_resumable_media-2.11.1-py3-none-any.whl", hash = "sha256:295299bf590682f1bdeb381cec845e3c95c04b1efa7c118342c2fca2d47b2d38", size = 81649, upload-time = "2026-12-15T19:26:54.484Z" },
 ]
 
 [[package]]
@@ -641,6 +714,23 @@ dependencies = [
 requires-dist = [{ name = "kestrel-core", editable = "packages/kestrel_core" }]
 
 [[package]]
+name = "kestrel-gcp"
+version = "0.0.0"
+source = { editable = "packages/kestrel_gcp" }
+dependencies = [
+    { name = "google-cloud-firestore" },
+    { name = "google-cloud-storage" },
+    { name = "kestrel-core" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "google-cloud-firestore", specifier = "==2.34.3" },
+    { name = "google-cloud-storage", specifier = "==3.18.2" },
+    { name = "kestrel-core", editable = "packages/kestrel_core" },
+]
+
+[[package]]
 name = "kestrel-ingest"
 version = "0.0.0"
 source = { editable = "services/ingest" }
@@ -693,6 +783,7 @@ dependencies = [
     { name = "kestrel-command-center" },
     { name = "kestrel-core" },
     { name = "kestrel-executor" },
+    { name = "kestrel-gcp" },
     { name = "kestrel-ingest" },
     { name = "kestrel-ops" },
     { name = "kestrel-research" },
@@ -715,6 +806,7 @@ requires-dist = [
     { name = "kestrel-command-center", editable = "services/command_center" },
     { name = "kestrel-core", editable = "packages/kestrel_core" },
     { name = "kestrel-executor", editable = "services/executor" },
+    { name = "kestrel-gcp", editable = "packages/kestrel_gcp" },
     { name = "kestrel-ingest", editable = "services/ingest" },
     { name = "kestrel-ops", editable = "services/ops" },
     { name = "kestrel-research", editable = "services/research" },

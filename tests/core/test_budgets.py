@@ -8,25 +8,44 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 import pytest
+from tests.gcp.fakes import FakeDocStore
 
 from kestrel_core.audit import InMemoryAuditLog
 from kestrel_core.budgets import (
     BudgetDayPolicy,
     BudgetKind,
     BudgetLedger,
+    BudgetStore,
     InMemoryBudgetStore,
 )
 from kestrel_core.clock import FakeClock
 from kestrel_core.errors import BudgetExceeded, RegistryError
 from kestrel_core.registry import Registry
+from kestrel_gcp.stores import FirestoreBudgetStore
 
 D = Decimal
 TORONTO = ZoneInfo("America/Toronto")
 
 
+def make_store(kind: str) -> BudgetStore:
+    return (
+        FirestoreBudgetStore(FakeDocStore(max_attempts=200))
+        if kind == "firestore"
+        else InMemoryBudgetStore()
+    )
+
+
+@pytest.fixture(params=["memory", "firestore"])
+def backend(request: pytest.FixtureRequest) -> str:
+    """Every guarantee test runs against the in-memory and the Firestore store."""
+    return str(request.param)
+
+
 @pytest.fixture
-def ledger(registry: Registry, clock: FakeClock, audit: InMemoryAuditLog) -> BudgetLedger:
-    return BudgetLedger(registry, InMemoryBudgetStore(), clock, audit)
+def ledger(
+    registry: Registry, clock: FakeClock, audit: InMemoryAuditLog, backend: str
+) -> BudgetLedger:
+    return BudgetLedger(registry, make_store(backend), clock, audit)
 
 
 def test_reserve_up_to_cap_exactly(ledger: BudgetLedger) -> None:
@@ -170,9 +189,9 @@ def test_settle_after_rollover_charges_original_day(
 
 # ------------------------------------------------------------------ concurrency
 def test_concurrent_reservations_cannot_overspend(
-    registry: Registry, clock: FakeClock, audit: InMemoryAuditLog
+    registry: Registry, clock: FakeClock, audit: InMemoryAuditLog, backend: str
 ) -> None:
-    ledger = BudgetLedger(registry, InMemoryBudgetStore(), clock, audit)
+    ledger = BudgetLedger(registry, make_store(backend), clock, audit)
     ok: list[int] = []
     denied: list[int] = []
     barrier = threading.Barrier(40)

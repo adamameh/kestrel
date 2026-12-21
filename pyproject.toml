@@ -6,6 +6,7 @@ requires-python = ">=3.12,<3.13"
 dependencies = [
     "kestrel-core",
     "kestrel-agents",
+    "kestrel-gcp",
     "kestrel-ingest",
     "kestrel-executor",
     "kestrel-research",
@@ -33,6 +34,7 @@ members = ["packages/*", "services/*"]
 [tool.uv.sources]
 kestrel-core = { workspace = true }
 kestrel-agents = { workspace = true }
+kestrel-gcp = { workspace = true }
 kestrel-ingest = { workspace = true }
 kestrel-executor = { workspace = true }
 kestrel-research = { workspace = true }
@@ -66,6 +68,7 @@ plugins = ["pydantic.mypy"]
 mypy_path = [
     "packages/kestrel_core/src",
     "packages/kestrel_agents/src",
+    "packages/kestrel_gcp/src",
     "services/ingest/src",
     "services/executor/src",
     "services/research/src",
@@ -93,4 +96,8 @@ filterwarnings = ["error"]
 
 [[tool.mypy.overrides]]
 module = ["pyarrow", "pyarrow.*"]  # pyarrow ships no type information
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["google.cloud.storage", "google.cloud.storage.*"]  # ships no py.typed
 ignore_missing_imports = true

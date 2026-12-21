@@ -17,6 +17,7 @@ import json
 import re
 import threading
 from collections.abc import Mapping, Sequence
+from datetime import datetime
 from decimal import Decimal
 from typing import Any, Final, Protocol
 
@@ -26,7 +27,15 @@ from kestrel_core.clock import Clock
 from kestrel_core.domain_types import UtcDatetime
 from kestrel_core.errors import AuditIntegrityError
 
-__all__ = ["GENESIS_HASH", "AuditEntry", "AuditLog", "InMemoryAuditLog", "redact"]
+__all__ = [
+    "GENESIS_HASH",
+    "AuditEntry",
+    "AuditLog",
+    "InMemoryAuditLog",
+    "build_entry",
+    "redact",
+    "verify_entries",
+]
 
 GENESIS_HASH: Final = "0" * 64
 REDACTED: Final = "[REDACTED]"
@@ -65,6 +74,50 @@ def redact(value: JsonValue) -> JsonValue:
     if isinstance(value, list):
         return [redact(v) for v in value]
     return value
+
+
+def build_entry(  # noqa: PLR0913 - one field per argument
+    *,
+    seq: int,
+    timestamp: datetime,
+    actor: str,
+    action: str,
+    inputs: Mapping[str, JsonValue],
+    outcome: str,
+    cost_usd: Decimal,
+    prev_hash: str,
+) -> AuditEntry:
+    """Redact, validate and hash one entry. Shared by every sink (one code path)."""
+    clean = {k: (REDACTED if _SECRET_KEY_RE.search(k) else redact(v)) for k, v in inputs.items()}
+    tmp = AuditEntry.model_validate(
+        {
+            "seq": seq,
+            "timestamp": timestamp,
+            "actor": actor,
+            "action": action,
+            "inputs": clean,
+            "outcome": outcome,
+            "cost_usd": cost_usd,
+            "prev_hash": prev_hash,
+            "hash": GENESIS_HASH,
+        }
+    )
+    return tmp.model_copy(update={"hash": tmp.compute_hash()})
+
+
+def verify_entries(entries: Sequence[AuditEntry], expected_head: str | None = None) -> None:
+    """Verify a chain read from any sink, starting at genesis."""
+    prev = GENESIS_HASH
+    for i, e in enumerate(entries, start=1):
+        if e.seq != i:
+            raise AuditIntegrityError(f"sequence gap at position {i}")
+        if e.prev_hash != prev:
+            raise AuditIntegrityError(f"broken link at seq {e.seq}")
+        if e.compute_hash() != e.hash:
+            raise AuditIntegrityError(f"content hash mismatch at seq {e.seq}")
+        prev = e.hash
+    if expected_head is not None and prev != expected_head:
+        raise AuditIntegrityError("head hash does not match the externally stored head")
 
 
 class AuditLog(Protocol):
@@ -107,24 +160,18 @@ class InMemoryAuditLog:
         outcome: str,
         cost_usd: Decimal = Decimal(0),
     ) -> AuditEntry:
-        clean = {
-            k: (REDACTED if _SECRET_KEY_RE.search(k) else redact(v)) for k, v in inputs.items()
-        }
         with self._lock:
             prev = self._entries[-1].hash if self._entries else GENESIS_HASH
-            draft = {
-                "seq": len(self._entries) + 1,
-                "timestamp": self._clock.now(),
-                "actor": actor,
-                "action": action,
-                "inputs": clean,
-                "outcome": outcome,
-                "cost_usd": cost_usd,
-                "prev_hash": prev,
-                "hash": GENESIS_HASH,
-            }
-            tmp = AuditEntry.model_validate(draft)
-            entry = tmp.model_copy(update={"hash": tmp.compute_hash()})
+            entry = build_entry(
+                seq=len(self._entries) + 1,
+                timestamp=self._clock.now(),
+                actor=actor,
+                action=action,
+                inputs=inputs,
+                outcome=outcome,
+                cost_usd=cost_usd,
+                prev_hash=prev,
+            )
             self._entries.append(entry)
             return entry.model_copy(deep=True)
 
@@ -139,14 +186,4 @@ class InMemoryAuditLog:
     def verify_chain(self, expected_head: str | None = None) -> None:
         with self._lock:
             entries = list(self._entries)
-        prev = GENESIS_HASH
-        for i, e in enumerate(entries, start=1):
-            if e.seq != i:
-                raise AuditIntegrityError(f"sequence gap at position {i}")
-            if e.prev_hash != prev:
-                raise AuditIntegrityError(f"broken link at seq {e.seq}")
-            if e.compute_hash() != e.hash:
-                raise AuditIntegrityError(f"content hash mismatch at seq {e.seq}")
-            prev = e.hash
-        if expected_head is not None and prev != expected_head:
-            raise AuditIntegrityError("head hash does not match the externally stored head")
+        verify_entries(entries, expected_head)

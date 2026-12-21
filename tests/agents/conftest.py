@@ -20,7 +20,7 @@ from kestrel_agents.llm import FakeLLMClient
 from kestrel_agents.orchestrator import Orchestrator
 from kestrel_agents.runtime import AgentRuntime, RuntimeLimits
 from kestrel_agents.tools import ToolRegistry
-from kestrel_core.approvals import ApprovalQueue, Principal, PrincipalKind
+from kestrel_core.approvals import ApprovalQueue, ApprovalStore, Principal, PrincipalKind
 from kestrel_core.audit import AuditEntry, InMemoryAuditLog
 from kestrel_core.budgets import BudgetLedger, InMemoryBudgetStore
 from kestrel_core.clock import FakeClock
@@ -61,13 +61,14 @@ class Harness:
 
 @pytest.fixture
 def make() -> Callable[..., Harness]:
-    def _make(
+    def _make(  # noqa: PLR0913 - test harness knobs
         script: Iterable[Mapping[str, Any]] = (),
         *,
         cfg: dict[str, Any] | None = None,
         cost: Decimal = Decimal("0.01"),
         on_call: Callable[[int], None] | None = None,
         limits: RuntimeLimits | None = None,
+        approval_store: ApprovalStore | None = None,
     ) -> Harness:
         clock = FakeClock(T0)
         audit = FlakyAuditLog(clock)
@@ -77,7 +78,9 @@ def make() -> Callable[..., Harness]:
         switches = InMemoryKillSwitchStore({"global": False, "research": False, "opps": False})
         kill = KillSwitches(switches, audit)
         budgets = BudgetLedger(registry, InMemoryBudgetStore(), clock, audit)
-        approvals = ApprovalQueue(registry, audit, clock, approvers=[APPROVER])
+        approvals = ApprovalQueue(
+            registry, audit, clock, approvers=[APPROVER], store=approval_store
+        )
         llm = FakeLLMClient(script, cost_usd=cost, on_call=on_call)
         runtime = AgentRuntime(
             registry=registry,

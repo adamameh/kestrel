@@ -5,19 +5,36 @@ from __future__ import annotations
 from datetime import timedelta
 
 import pytest
+from tests.gcp.fakes import FakeDocStore
 
-from kestrel_core.approvals import ApprovalQueue, ApprovalStatus, Principal, PrincipalKind
+from kestrel_core.approvals import (
+    ApprovalQueue,
+    ApprovalStatus,
+    ApprovalStore,
+    InMemoryApprovalStore,
+    Principal,
+    PrincipalKind,
+)
 from kestrel_core.audit import InMemoryAuditLog
 from kestrel_core.clock import FakeClock
 from kestrel_core.errors import ApprovalError, RegistryError
 from kestrel_core.registry import Registry
+from kestrel_gcp.stores import FirestoreApprovalStore
 
 OWNER = Principal(id="owner", kind=PrincipalKind.HUMAN)
 
 
-@pytest.fixture
-def q(registry: Registry, audit: InMemoryAuditLog, clock: FakeClock) -> ApprovalQueue:
-    return ApprovalQueue(registry, audit, clock, approvers=["owner"])
+@pytest.fixture(params=["memory", "firestore"])
+def q(
+    registry: Registry, audit: InMemoryAuditLog, clock: FakeClock, request: pytest.FixtureRequest
+) -> ApprovalQueue:
+    """Every guarantee test runs against the in-memory and the Firestore store."""
+    store: ApprovalStore = (
+        FirestoreApprovalStore(FakeDocStore(), FakeDocStore())
+        if request.param == "firestore"
+        else InMemoryApprovalStore()
+    )
+    return ApprovalQueue(registry, audit, clock, approvers=["owner"], store=store)
 
 
 def submit(q: ApprovalQueue) -> str:

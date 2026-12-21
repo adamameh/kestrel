@@ -1,0 +1,20 @@
+[project]
+name = "kestrel-gcp"
+version = "0.0.0"
+description = "Kestrel GCP adapters: Firestore safety stores and the GCS audit sink."
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "google-cloud-firestore==2.34.3",
+    "google-cloud-storage==3.18.2",
+    "kestrel-core",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/kestrel_gcp"]
+
+[tool.uv.sources]
+kestrel-core = { workspace = true }

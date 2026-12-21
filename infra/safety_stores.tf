@@ -1,0 +1,117 @@
+# Phase 3C: storage for the safety core (kill switches, budgets, approvals, audit).
+# Plan only; the owner runs apply.
+#
+# Firestore has no per-database IAM resource, so database access is a
+# project-level member CONDITIONED on the database resource name (IAM Conditions).
+# Two databases so IAM can separate writers:
+#   control: kill switches + approval decisions. Written only by the owner (no SA
+#            has write). Services read.
+#   runtime: budgets + approval requests/consumption. Orchestrator writes.
+# Firestore IAM cannot restrict by collection or field value, so svc-ops gets
+# read-only on control (it cannot be limited to "halted=true only").
+
+locals {
+  firestore_dbs = {
+    control = "kestrel-control"
+    runtime = "kestrel-runtime"
+  }
+
+  firestore_access = {
+    "orchestrator-runtime-user"   = { sa = "orchestrator", role = "roles/datastore.user", db = "runtime" }
+    "orchestrator-control-viewer" = { sa = "orchestrator", role = "roles/datastore.viewer", db = "control" }
+    "ops-control-viewer"          = { sa = "svc-ops", role = "roles/datastore.viewer", db = "control" }
+  }
+
+  audit_retention_seconds = 90 * 24 * 60 * 60 # 90 days, NOT locked (lock decision before Phase 11)
+
+  # Bucket-level grants. objectCreator cannot delete or overwrite; together with
+  # if_generation_match=0 an entry can only ever be created once.
+  audit_bucket_access = {
+    "orchestrator-creator" = { bucket = "log", sa = "orchestrator", role = "roles/storage.objectCreator" }
+    "orchestrator-viewer"  = { bucket = "log", sa = "orchestrator", role = "roles/storage.objectViewer" }
+    "governance-viewer"    = { bucket = "log", sa = "governance", role = "roles/storage.objectViewer" }
+    "governance-head-user" = { bucket = "head", sa = "governance", role = "roles/storage.objectUser" }
+    "orchestrator-head-ro" = { bucket = "head", sa = "orchestrator", role = "roles/storage.objectViewer" }
+  }
+}
+
+resource "google_firestore_database" "safety" {
+  for_each = local.firestore_dbs
+
+  name                    = each.value
+  location_id             = var.region
+  type                    = "FIRESTORE_NATIVE"
+  delete_protection_state = "DELETE_PROTECTION_ENABLED"
+  deletion_policy         = "ABANDON"
+
+  depends_on = [google_project_service.apis]
+}
+
+resource "google_project_iam_member" "firestore_db" {
+  for_each = local.firestore_access
+
+  project = var.project_id
+  role    = each.value.role
+  member  = "serviceAccount:${google_service_account.sa[each.value.sa].email}"
+
+  condition {
+    title       = "only-${each.value.db}-db"
+    description = "Firestore access limited to the ${local.firestore_dbs[each.value.db]} database"
+    expression  = "resource.name == \"projects/${var.project_id}/databases/${local.firestore_dbs[each.value.db]}\""
+  }
+
+  depends_on = [google_firestore_database.safety]
+}
+
+resource "google_storage_bucket" "audit_log" {
+  name     = "${var.project_id}-kestrel-audit-log"
+  location = upper(var.region)
+
+  uniform_bucket_level_access = true
+  public_access_prevention    = "enforced"
+  force_destroy               = false
+
+  # Entries are create-only; there is nothing to version.
+  versioning {
+    enabled = false
+  }
+
+  retention_policy {
+    retention_period = local.audit_retention_seconds
+    is_locked        = false
+  }
+
+  labels = {
+    app = "kestrel"
+  }
+
+  depends_on = [google_project_service.apis]
+}
+
+resource "google_storage_bucket" "audit_head" {
+  name     = "${var.project_id}-kestrel-audit-head"
+  location = upper(var.region)
+
+  uniform_bucket_level_access = true
+  public_access_prevention    = "enforced"
+  force_destroy               = false
+
+  # head.json is overwritten by governance; keep every previous checkpoint.
+  versioning {
+    enabled = true
+  }
+
+  labels = {
+    app = "kestrel"
+  }
+
+  depends_on = [google_project_service.apis]
+}
+
+resource "google_storage_bucket_iam_member" "audit" {
+  for_each = local.audit_bucket_access
+
+  bucket = each.value.bucket == "log" ? google_storage_bucket.audit_log.name : google_storage_bucket.audit_head.name
+  role   = each.value.role
+  member = "serviceAccount:${google_service_account.sa[each.value.sa].email}"
+}

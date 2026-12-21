@@ -54,10 +54,10 @@ One line per non-obvious decision. Newest last.
 
 ## Follow-ups (open; tagged with the phase that must fix them)
 
-- [Phase 3] Firestore-backed KillSwitchStore, BudgetStore (transactional try_reserve) and approval queue store, plus agent run state; none exist yet, only in-memory.
-- [Phase 3] Concurrency test may not force a race under the GIL; add a forced-interleaving test against the transactional budget store.
-- [Phase 3] Audit log storage: append-only sink (GCS bucket lock or BigQuery with no update/delete IAM) plus head hash stored outside the log under the governance SA; the in-memory log can be bypassed from inside Python.
-- [Phase 3] Kill-switch flags fail closed when missing: seed an explicit `false` flag for global and every team at bootstrap, and document it in RUNBOOK.
+- [Done, Phase 3C] Firestore KillSwitchStore, BudgetStore (transactional) and ApprovalStore exist (packages/kestrel_gcp). Agent run state is still in memory: [Phase 3C follow-up] persist it before runs span processes.
+- [Done, Phase 3C] Forced-interleaving tests (fake before_commit barrier) for budget reserve/settle/release and approval consume (tests/gcp/test_firestore_stores.py).
+- [Done, Phase 3C] Audit sink: GCS, one create-only object per entry, 90-day retention (unlocked), head checkpoint in a governance-only bucket (kestrel_gcp/audit_gcs.py).
+- [Done, Phase 3C, owner runs] scripts/seed_kill_switches.py seeds explicit false flags (create-only); RUNBOOK updated.
 - [Done, Phase 2] `kestrel_core/types.py` and `calendar.py` shadowed stdlib modules; renamed to domain_types.py and market_calendar.py.
 - [Done, Phase 3B] Alpaca calendar verified: real 2026 snapshot (tests/fixtures/alpaca_calendar_2026.json, 251 sessions) equals the Phase 1 test fixture exactly (10 holidays, early closes Nov 27 and Dec 24); the fixture was missing 7 holidays and now lists all 10 (tests/core/test_calendar.py).
 - [Done, Phase 3B] Calendar response format confirmed: the real 2026 response parsed with the strict parser (date, "HH:MM" open/close).
@@ -73,9 +73,20 @@ One line per non-obvious decision. Newest last.
 - [Phase 5] Real LLM client behind LLMClient (no keys in code; Secret Manager name only), with per-call cost from the provider's usage fields, not estimates.
 - [Phase 5] Per-agent service accounts are declared in the registry but not yet enforced at runtime (everything runs in one process); bind tool handlers to their SA when tools touch cloud resources.
 - [Phase 6] Human-facing approval view for gated calls: render payload and prior_tool_results with textContent only (they contain untrusted text).
-- [Phase 3] Audit outage must never be silent: if an audit append fails, write the failure (actor, action, run_id, error type; no secrets) to a fallback local log or stderr before failing closed.
-- [Phase 3] Concurrent resume of one run must be impossible once storage is real: claim the run and consume the approval atomically (one transaction), with a forced-interleaving test proving a second resume cannot run the tool.
+- [Done, Phase 3C] FallbackAuditLog writes failures to a local JSONL and stderr, then raises AuditUnavailable; flatten/risk-reducing guards still pass.
+- [Done, Phase 3C] Resume claims the run under a lock (second resume gets RunError) and consume is one transaction on the approval doc carrying the run id (tests/agents/test_concurrent_resume.py).
 - [Done, Phase 3B] The data-only Alpaca account can still place paper orders with its keys; ingest uses only a GET-only market-data client (tests/ingest/test_ingest_isolation.py).
 - [Phase 3B, needs owner apply] Research-lake bucket lifecycle rule (noncurrent versions deleted after 30 days) is in infra/main.tf; apply before the first sync.
 - [Phase 8] Firestore point-in-time recovery is off (cost). Revisit before the executor persists breaker and kill-switch state.
 - [Phase 8] Google provider is pinned only to `~> 6.0`; the committed .terraform.lock.hcl fixes the exact version. Tighten the constraint before the executor's infra lands.
+- 2026-12-22 Phase 3C: GCP adapters live in a new workspace package kestrel_gcp; kestrel_core keeps protocols and logic and has no cloud dependency.
+- 2026-12-22 Phase 3C: Two named Firestore databases (kestrel-control, kestrel-runtime) because Firestore IAM cannot scope by collection; IAM Conditions on resource.name scope each grant to one database. Named databases get no free tier (usage billed).
+- 2026-12-22 Phase 3C: Approval decisions are separate create-only records in the control DB; the runtime cannot write them, so it cannot approve its own requests. Status is computed from request + decision with one code path for every store.
+- 2026-12-22 Phase 3C: svc-ops gets read-only on the control DB: IAM cannot restrict a writer to halted=true, so only the owner writes kill switches.
+- 2026-12-22 Phase 3C: Audit on GCS, not BigQuery: a bucket retention policy blocks delete/overwrite for everyone while it applies; BigQuery owners can always delete. Retention 90 days, NOT locked; lock decision before Phase 11.
+- 2026-12-22 Phase 3C: Kill-switch reads are one attempt with a 2s timeout (retry=None); any error, missing doc or non-bool value reads as halted.
+- 2026-12-22 Phase 3C: Seeding is create-only and can never un-halt; resume needs --yes and an audit bucket; halt always writes the flag first.
+- 2026-12-22 Phase 3C: CI actions pinned by commit SHA to Node 24 releases: checkout v7.0.1, setup-uv v10.4.2, setup-terraform v4.0.1, gitleaks-action v3.0.0.
+- [Phase 3C, unverified] IAM Condition expression format for Firestore databases (`resource.name == "projects/P/databases/D"`) was not confirmed from Google docs (fetch blocked). Verify with Policy Troubleshooter or an impersonated write before relying on it.
+- [Phase 3C follow-up] Budget counters are writable by the orchestrator SA (same DB as its reservations); tampering is detectable from audit entries, not prevented.
+- [Phase 3C follow-up] FakeDocStore models optimistic transactions; real Firestore Native uses pessimistic locks. Both serialize; only the smoke test exercises the real one.

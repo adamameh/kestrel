@@ -70,6 +70,10 @@ class SecretRef(BaseModel):
         return f"projects/{project_id}/secrets/{self.name}/versions/{self.version}"
 
 
+_DB_RE = r"^[a-z][a-z0-9-]{2,61}[a-z0-9]$"
+_BUCKET_RE = r"^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$"
+
+
 class Settings(BaseSettings):
     """Process settings, loaded from ``KESTREL_*`` environment variables.
 
@@ -91,6 +95,11 @@ class Settings(BaseSettings):
     broker_base_url: str = PAPER_BROKER_BASE_URL
     alpaca_key_id_secret: SecretRef = SecretRef(name="alpaca-paper-key-id")
     alpaca_secret_key_secret: SecretRef = SecretRef(name="alpaca-paper-secret-key")
+    # Phase 3C safety stores (names only; see infra/safety_stores.tf).
+    firestore_control_db: str = Field(default="kestrel-control", pattern=_DB_RE)
+    firestore_runtime_db: str = Field(default="kestrel-runtime", pattern=_DB_RE)
+    audit_log_bucket: str | None = Field(default=None, pattern=_BUCKET_RE)
+    audit_head_bucket: str | None = Field(default=None, pattern=_BUCKET_RE)
 
     @model_validator(mode="after")
     def _mode_must_be_consistent(self) -> Self:

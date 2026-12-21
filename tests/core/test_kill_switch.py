@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 import pytest
+from tests.gcp.fakes import FirestoreKillSwitchFake
 
 from kestrel_core.audit import AuditEntry, InMemoryAuditLog
 from kestrel_core.clock import FakeClock
@@ -15,6 +16,7 @@ from kestrel_core.kill_switch import (
     ActionKind,
     InMemoryKillSwitchStore,
     KillSwitches,
+    KillSwitchStore,
     classify_order,
 )
 
@@ -22,8 +24,11 @@ RUNNING = {GLOBAL_SCOPE: False, "research": False, "trading": False}
 ADDS_RISK = [a for a in ActionKind if a not in RISK_REDUCING]
 
 
-@pytest.fixture
-def store() -> InMemoryKillSwitchStore:
+@pytest.fixture(params=["memory", "firestore"])
+def store(request: pytest.FixtureRequest) -> InMemoryKillSwitchStore:
+    """Every guarantee test runs against the in-memory and the Firestore store."""
+    if request.param == "firestore":
+        return FirestoreKillSwitchFake(dict(RUNNING))  # type: ignore[return-value]
     return InMemoryKillSwitchStore(dict(RUNNING))
 
 
@@ -113,10 +118,13 @@ def test_store_error_fails_closed(ks: KillSwitches, store: InMemoryKillSwitchSto
         ks.guard(ActionKind.ENTRY, team="trading", actor="executor")
 
 
-def test_missing_flag_fails_closed(audit: InMemoryAuditLog) -> None:
-    ks = KillSwitches(InMemoryKillSwitchStore({GLOBAL_SCOPE: False}), audit)
+@pytest.mark.parametrize("make_store", [InMemoryKillSwitchStore, FirestoreKillSwitchFake])
+def test_missing_flag_fails_closed(
+    audit: InMemoryAuditLog, make_store: Callable[..., KillSwitchStore]
+) -> None:
+    ks = KillSwitches(make_store({GLOBAL_SCOPE: False}), audit)
     assert ks.is_halted("opportunities")  # never configured
-    assert KillSwitches(InMemoryKillSwitchStore(), audit).is_halted(None)
+    assert KillSwitches(make_store(), audit).is_halted(None)
 
 
 def test_resume_clears_halt(ks: KillSwitches) -> None:

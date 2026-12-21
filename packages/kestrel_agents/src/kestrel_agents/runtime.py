@@ -18,14 +18,18 @@ Budget accounting:
   the handler raised (the side effect may have happened).
 * an LLM failure is charged the full per-step reservation (cost unknown).
 
-Run state is in memory (Firestore arrives in Phase 3). One run is driven by one
-caller at a time; the runtime is not safe for concurrent ``resume`` of one run.
+Run state is in memory (persisting it is a Phase 3C follow-up). Concurrent
+``resume`` of one run is safe: the WAITING_APPROVAL -> RUNNING claim is taken under
+a lock, so a second caller gets ``RunError`` before touching the run, and the
+approval itself is consumed by one atomic store operation (with the run id), so it
+can authorise at most one execution even across processes.
 """
 
 from __future__ import annotations
 
 import contextlib
 import json
+import threading
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -123,6 +127,7 @@ class AgentRuntime:
         self._audit = audit
         self._limits = limits or RuntimeLimits()
         self._runs: dict[str, _Run] = {}
+        self._claim_lock = threading.Lock()
 
     # ------------------------------------------------------------------ public
 
@@ -146,19 +151,21 @@ class AgentRuntime:
         return self._result(st)
 
     def resume(self, run_id: str) -> RunResult:
-        st = self._runs.get(run_id)
-        if st is None or st.status is not RunStatus.WAITING_APPROVAL or st.pending is None:
-            raise RunError(f"run {run_id!r} is not waiting for approval")
-        pending = st.pending
-        req = self._approvals.get(pending.approval_id)
-        if req.status is ApprovalStatus.PENDING:
-            return self._result(st)
-        st.pending = None
+        with self._claim_lock:
+            st = self._runs.get(run_id)
+            if st is None or st.status is not RunStatus.WAITING_APPROVAL or st.pending is None:
+                raise RunError(f"run {run_id!r} is not waiting for approval")
+            pending = st.pending
+            req = self._approvals.get(pending.approval_id)
+            if req.status is ApprovalStatus.PENDING:
+                return self._result(st)
+            # Claim: from here no other resume of this run can pass the check above.
+            st.pending = None
+            st.status = RunStatus.RUNNING
         if req.status is not ApprovalStatus.APPROVED:
             st.status, st.detail = RunStatus.REJECTED, f"approval_{req.status.value}"
             self._log(st, "run.end", {"approval_id": req.id}, st.status.value)
             return self._result(st)
-        st.status = RunStatus.RUNNING
         self._log(st, "run.resume", {"approval_id": req.id}, "approved")
         self._drive(st, lambda: self._run_approved(st, pending))
         return self._result(st)
@@ -319,7 +326,7 @@ class AgentRuntime:
         held = (calls,) if actions is None else (calls, actions)
         args = self._validate_args(st, spec, pending.args, held)
         try:
-            self._approvals.consume(pending.approval_id, agent_id=st.agent_id)
+            self._approvals.consume(pending.approval_id, agent_id=st.agent_id, run_id=st.run_id)
         except Exception:
             for r in held:
                 self._budgets.release(r)

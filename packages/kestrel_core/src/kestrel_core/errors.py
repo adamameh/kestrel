@@ -5,6 +5,7 @@ from __future__ import annotations
 __all__ = [
     "ApprovalError",
     "AuditIntegrityError",
+    "AuditUnavailable",
     "BudgetExceeded",
     "CalendarDataError",
     "Halted",
@@ -49,3 +50,7 @@ class ApprovalError(KestrelError):
 
 class AuditIntegrityError(KestrelError):
     """The audit hash chain does not verify."""
+
+
+class AuditUnavailable(KestrelError):  # noqa: N818 - names a state
+    """The audit sink could not record an entry. The failure was written to the fallback."""

@@ -16,3 +16,15 @@ output "secret_readers" {
   description = "Secret name -> the single service account that may read it."
   value       = { for k, m in google_secret_manager_secret_iam_member.reader : k => m.member }
 }
+
+output "firestore_databases" {
+  value = { for k, d in google_firestore_database.safety : k => d.name }
+}
+
+output "audit_log_bucket" {
+  value = google_storage_bucket.audit_log.name
+}
+
+output "audit_head_bucket" {
+  value = google_storage_bucket.audit_head.name
+}

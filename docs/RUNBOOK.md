@@ -1,30 +1,65 @@
 # Kestrel Runbook
 
-Status: Phase 3B. No service runs and nothing trades yet. Sections marked
+Status: Phase 3C. No service runs and nothing trades yet. Sections marked
 NOT BUILT describe where the procedure will live; do not rely on them.
 
 ## Halt all trading
-NOT BUILT. The kill-switch logic exists (Phase 1, see below); the Firestore store and the executor honouring it (Phase 8) do not.
+Kill switch only (no executor until Phase 8):
+`uv run python scripts/kill_switch.py halt --scope global --reason "..."` (env below).
 
 ## Kill switches (global and per team)
-LOGIC BUILT, NOT WIRED (Phase 1: `kestrel_core.kill_switch`, in-memory store only;
-the Firestore store and the executor wiring are still NOT BUILT).
+STORE BUILT (Phase 3C: Firestore database `kestrel-control`, docs
+`kill_switches/{scope}`). Executor wiring is Phase 8.
+Env for every command:
+`export KESTREL_MODE=paper KESTREL_GCP_PROJECT_ID=<project> KESTREL_AUDIT_LOG_BUCKET=<project>-kestrel-audit-log`
+- Bootstrap once, after `terraform apply`:
+  `uv run python scripts/seed_kill_switches.py` (dry run), then add `--apply`.
+  It creates `halted=false` for `global`, research, web, trading, opportunities,
+  ONLY where no doc exists. It never changes an existing doc.
+- Status: `uv run python scripts/kill_switch.py status` (missing/malformed = HALTED).
+- Halt: `... kill_switch.py halt --scope <global|team> --reason "..."`. The flag is
+  written first; if the audit write fails it still halts and says so.
+- Resume (owner only; no service account can write this database):
+  `... kill_switch.py resume --scope <scope> --reason "..." --yes`.
+- Or edit the doc in the Firestore console (database kestrel-control): a doc that
+  is missing or not exactly `halted: false` (boolean) reads as HALTED.
 How they behave:
 - Scopes: `global`, plus one per team id. Global halts every team.
-- Fail closed: a missing flag or an unreachable store counts as HALTED. Every
-  team needs an explicit `false` flag before it can act.
+- Fail closed: a missing flag, a non-boolean value, an error, or a read slower
+  than 2s counts as HALTED.
 - Halted blocks entries, risk increases and agent actions.
 - Halted NEVER blocks a flatten or a risk-reducing order (a partial close, a
   tightened stop, cancelling an entry order). Order kind is derived from position
-  and order (`classify_order`); a flip through zero counts as an entry.
+  and order (`classify_order`); a flip through zero counts as an entry. An audit
+  outage does not block them either (the failure goes to the fallback log).
 - Every guard decision, halt and resume is written to the audit log.
-- Agent runtime (Phase 2, in-process only): the orchestrator refuses to start a
-  run for a halted team, and the runtime re-checks before every LLM step and
-  every tool call, so a halt stops a running agent at its next step. A halt also
+- Agent runtime: the orchestrator refuses to start a run for a halted team, and
+  the runtime re-checks before every LLM step and every tool call. A halt also
   blocks running an already-approved gated call; the approval stays unused.
+- svc-ops can read kill switches but cannot set them (IAM cannot limit it to
+  halt-only).
+
+## Audit log
+STORE BUILT (Phase 3C). Bucket `<project>-kestrel-audit-log`, one object per entry
+under `entries/`, 90-day retention (NOT locked; lock decision before Phase 11).
+- Writers have create + read only; nothing can overwrite or delete an entry
+  while retention applies.
+- If an append fails, the failure (actor, action, run_id, error type) goes to
+  `audit-fallback.jsonl` in the working directory and to stderr, then the action
+  fails closed. On Cloud Run the local file is ephemeral; stderr reaches Cloud Logging.
+- Verify (read-only): `KESTREL_AUDIT_HEAD_BUCKET=<project>-kestrel-audit-head uv run python scripts/audit_checkpoint.py`.
+- Checkpoint the head (as governance): run `gcloud auth application-default login
+  --impersonate-service-account=kst-governance@<project>.iam.gserviceaccount.com`
+  yourself, then add `--write`. It refuses to write if verification fails.
+
+## Smoke test of the stores (owner, after apply)
+`uv run python scripts/smoke_stores.py` (env as above). Touches only `smoke-*`
+docs (deleted afterwards) and `smoke/<id>/` audit objects (kept until retention
+allows deletion). Reads real kill switches; never writes them. Exit 0 = all ok.
 
 ## Agent approvals (gated tool calls)
-LOGIC BUILT, NOT WIRED (Phase 2: in-memory queue, no UI until Phase 6).
+STORE BUILT (Phase 3C: requests in `kestrel-runtime`, decisions in
+`kestrel-control`, which only the owner can write). No UI until Phase 6.
 - A gated call ends the run as `waiting_approval`; the tool has not run.
 - The request shows the tool, its args, the agent's reason, and earlier tool
   results marked untrusted. Read those for prompt injection before approving.
