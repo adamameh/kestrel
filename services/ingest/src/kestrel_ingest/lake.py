@@ -2,7 +2,7 @@
 
 Layout under ``root`` (default ``data/lake``, gitignored)::
 
-    bars_1m/symbol=SPY/year=2016/data.parquet   raw 1m bars, regular hours only
+    bars_1m/symbol=QQQ/year=2016/data.parquet   raw 1m bars, regular hours only
     calendar/sessions.parquet                    Alpaca calendar used to filter
     corporate_actions/actions.parquet            splits + cash dividends
     manifest.json                                which chunks are complete

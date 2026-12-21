@@ -87,7 +87,7 @@ def _symbols(text: str) -> list[str]:
 
 def _bars_probe(client: ReadOnlyAlpacaClient, feed: str, start: str, end: str) -> bool:
     params: dict[str, str | int] = {
-        "symbols": "SPY",
+        "symbols": "QQQ",
         "timeframe": "1Min",
         "start": start,
         "end": end,
@@ -101,7 +101,7 @@ def _bars_probe(client: ReadOnlyAlpacaClient, feed: str, start: str, end: str) -
         _out(f"  feed={feed} {start}..{end}: REFUSED status={exc.status} ({exc})")
         return False
     by_sym = body.get("bars") if isinstance(body, dict) else None
-    bars = by_sym.get("SPY") if isinstance(by_sym, dict) else None
+    bars = by_sym.get("QQQ") if isinstance(by_sym, dict) else None
     if not isinstance(bars, list):
         bars = []
     first = bars[0].get("t", "?") if bars and isinstance(bars[0], dict) else "none"
@@ -111,7 +111,7 @@ def _bars_probe(client: ReadOnlyAlpacaClient, feed: str, start: str, end: str) -
 
 def cmd_probe(_: argparse.Namespace) -> int:
     with _client(max_requests=8) as client:
-        _out("Historical bars (SPY 1Min):")
+        _out("Historical bars (QQQ 1Min):")
         old_sip = _bars_probe(client, "sip", "2016-01-04T14:30:00Z", "2016-01-04T14:39:00Z")
         now = datetime.now(UTC)
         recent_start = (now - timedelta(days=4)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -122,10 +122,14 @@ def cmd_probe(_: argparse.Namespace) -> int:
         _out("Calendar 2016-11 (expect no 2016-11-24, early close 2016-11-25 13:00):")
         for s in fetch_sessions(client, date(2016, 11, 21), date(2016, 11, 28)):
             _out(f"  {s.day} {s.open:%H:%M}-{s.close:%H:%M}")
-        _out("Corporate actions NVDA 2024 (expect forward split ex 2024-06-10, 1->10):")
-        for a in fetch_corporate_actions(client, ["NVDA"], date(2024, 1, 1), date(2024, 12, 31)):
-            if a["type"] != "cash_dividend":
-                _out(f"  {a['type']} ex={a['ex_date']} {a['old_rate']}->{a['new_rate']}")
+        _out("Corporate actions TLT 2024 (expect monthly cash dividends):")
+        for a in fetch_corporate_actions(client, ["TLT"], date(2024, 1, 1), date(2024, 12, 31)):
+            rate = (
+                a["cash_rate"]
+                if a["type"] == "cash_dividend"
+                else f"{a['old_rate']}->{a['new_rate']}"
+            )
+            _out(f"  {a['type']} ex={a['ex_date']} {rate}")
         _out(f"requests used: {client.request_count}")
         _out(f"verdict: historical SIP {'AVAILABLE' if old_sip and recent_sip else 'NOT proven'}")
     return 0

@@ -44,6 +44,8 @@ One line per non-obvious decision. Newest last.
 - 2026-12-20 Phase 3B: Feed default is SIP (Alpaca docs, read 2026-12-20: Basic plan historical data "Since 2016", limited only for the "latest 15 minutes", 200 calls/min). Pending proof by `kestrel_ingest probe`; a lake built from one feed refuses to mix in another.
 - 2026-12-20 Phase 3B: HTTP library is httpx2==2.18.1 (already locked as a dev dep): PyPI owner is the pydantic org, source github.com/pydantic/httpx2, Trusted Publishing attestations, author Tom Christie; it describes itself as Pydantic's continuation of httpx. Keys pass through it, so it stays pinned exactly.
 - 2026-12-20 Phase 3B: Download fetches the calendar 14 days past `end` and requires a session on or after `end`, so weekend/holiday end dates are provably covered. Calendar and corporate-actions tables are merged (never replaced) so narrower re-runs cannot drop older splits; a stored calendar day that changes raises.
+- 2026-12-20 Phase 3B: Research-lake universe is QQQ, TLT, GLD, XLE (was QQQ, SPY, IWM, NVDA): a less correlated set for research (equities, long Treasuries, gold, energy) instead of three overlapping US equity indexes plus one index member.
+- 2026-12-20 Phase 3B: With TLT (monthly) and XLE in the universe, dividends are a material share of return, and the lake only split-adjusts. Total-return research needs the dividend adjustment (follow-up moved up to Phase 4 start).
 - 2026-12-20 Phase 3B: Research-lake bucket lifecycle: delete noncurrent object versions 30 days after they become noncurrent; live objects are never aged out.
 
 ## Follow-ups (open; tagged with the phase that must fix them)
@@ -54,9 +56,9 @@ One line per non-obvious decision. Newest last.
 - [Phase 3] Kill-switch flags fail closed when missing: seed an explicit `false` flag for global and every team at bootstrap, and document it in RUNBOOK.
 - [Done, Phase 2] `kestrel_core/types.py` and `calendar.py` shadowed stdlib modules; renamed to domain_types.py and market_calendar.py.
 - [Phase 3B, partly done] AlpacaCalendarSource is built (kestrel_ingest.alpaca_calendar). Still open: snapshot the real 2026 calendar (`python -m kestrel_ingest calendar --start 2026-01-01 --end 2026-12-31 --out tests/fixtures/alpaca_calendar_2026.json`) and test the Phase 1 fixture holidays/early closes against it.
-- [Phase 3B] The Alpaca calendar endpoint's doc page returned 404 when checked; the parser assumes rows with date/open/close as "HH:MM". `probe` prints Thanksgiving 2016 week to confirm before the full download.
-- [Phase 3B] Corporate actions: unverified whether start/end filter on ex_date or process_date; we query year by year and dedupe by id. Check NVDA's 2021 and 2024 splits appear in the table after the first download.
-- [Phase 4] Dividend (total-return) adjustment is not in the lake views; add it if a strategy needs it.
+- [Phase 3B] The Alpaca calendar endpoint's doc page returned 404 when checked; the parser assumes rows with date/open/close as "HH:MM". `probe` prints the Thanksgiving 2016 week to confirm before the full download.
+- [Phase 3B] Corporate actions: unverified whether start/end filter on ex_date or process_date; we query year by year and dedupe by id. Check TLT's monthly dividends appear in the table after the first download (probe prints 2024).
+- [Phase 4, first] Dividend (total-return) adjustment is not in the lake views; needed before any TLT/XLE research.
 - [Phase 6] Approver identity is caller-asserted; bind Principal to the IAP-authenticated identity.
 - [Phase 8] Wire kill switches (via classify_order), sizing and RiskBook into the executor.
 - [Phase 8] RiskBook check and set_open_risk are separate steps; make check-and-reserve atomic or enforce single-threaded use in the executor.

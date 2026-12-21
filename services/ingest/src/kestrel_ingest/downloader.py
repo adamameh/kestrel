@@ -54,7 +54,7 @@ __all__ = [
 
 log = logging.getLogger(__name__)
 
-DEFAULT_SYMBOLS: Final = ("QQQ", "SPY", "IWM", "NVDA")
+DEFAULT_SYMBOLS: Final = ("QQQ", "TLT", "GLD", "XLE")  # see DECISIONS.md
 EARLIEST: Final = date(2016, 1, 1)  # Alpaca docs: historical data "Since 2016"
 # Upper bound for estimates: Alpaca returns 04:00-20:00 ET (960 minutes) per day.
 _MAX_BARS_PER_DAY: Final = 960
