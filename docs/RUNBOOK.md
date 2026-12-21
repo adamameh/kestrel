@@ -61,7 +61,16 @@ it and pushes; agents do not create repos or push.
 - Code: revert the commit on main; CI must pass before any deploy (deploys need owner approval).
 - Infra: revert the Terraform change, `terraform plan`, review, then `apply` (owner only).
 
-## GCP bootstrap (project kestrel-agent-518402, us-central1)
+## Current cloud state (as of 2026-12-20, Phase 3A, reported by owner)
+- Project `kestrel-agent-518402`, us-central1. Terraform state in `gs://kestrel-agent-518402-tfstate`.
+- Applied: 29 resources (7 APIs, 12 service accounts, 4 secrets, 4 secret-level
+  read grants, Firestore `(default)`, research-lake bucket). Post-apply plan: no changes.
+- Secrets `alpaca-paper-key-id`, `alpaca-paper-secret-key`, `alpaca-data-key-id`,
+  `alpaca-data-secret-key`: version 1 enabled. Nothing reads them yet (no services deployed).
+- Nothing runs: no Cloud Run, Scheduler, Pub/Sub or BigQuery.
+- Kill-switch flags are NOT seeded in Firestore yet (Phase 3B).
+
+## GCP bootstrap (project kestrel-agent-518402, us-central1) - DONE 2026-12-20
 Every command here changes cloud state, except `terraform plan`. Only the owner
 runs them, by hand.
 
