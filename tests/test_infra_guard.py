@@ -110,3 +110,33 @@ def test_secrets_have_deletion_protection() -> None:
     )
     assert block
     assert re.search(r"^\s*deletion_protection\s*=\s*true\s*$", block.group(1), re.MULTILINE)
+
+
+def _bucket_block() -> str:
+    text = (INFRA / "main.tf").read_text()
+    block = re.search(
+        r'resource\s+"google_storage_bucket"\s+"research_lake"\s*\{(.*?)^\}',
+        text,
+        re.MULTILINE | re.DOTALL,
+    )
+    assert block
+    return block.group(1)
+
+
+def test_research_lake_deletes_only_noncurrent_versions_after_30_days() -> None:
+    body = _bucket_block()
+    rules = re.findall(r"lifecycle_rule\s*\{(.*?)\n  \}", body, re.DOTALL)
+    assert len(rules) == 1
+    rule = rules[0]
+    assert re.search(r"days_since_noncurrent_time\s*=\s*30\b", rule)
+    assert re.search(r'with_state\s*=\s*"ARCHIVED"', rule)
+    assert re.search(r'type\s*=\s*"Delete"', rule)
+    # No age-based rule that could delete live objects.
+    assert not re.search(r"^\s*age\s*=", rule, re.MULTILINE)
+
+
+def test_research_lake_stays_private_and_versioned() -> None:
+    body = _bucket_block()
+    assert 'public_access_prevention    = "enforced"' in body
+    assert "uniform_bucket_level_access = true" in body
+    assert re.search(r"versioning\s*\{\s*enabled\s*=\s*true", body)

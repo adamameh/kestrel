@@ -115,6 +115,18 @@ resource "google_storage_bucket" "research_lake" {
     enabled = true
   }
 
+  # Bound storage cost: a replaced or deleted object's old version is kept for
+  # 30 days (recovery window), then removed. Live objects are never touched.
+  lifecycle_rule {
+    condition {
+      days_since_noncurrent_time = 30
+      with_state                 = "ARCHIVED"
+    }
+    action {
+      type = "Delete"
+    }
+  }
+
   labels = {
     app = "kestrel"
   }

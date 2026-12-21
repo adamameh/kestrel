@@ -37,6 +37,14 @@ One line per non-obvious decision. Newest last.
 - 2026-12-20 Phase 2: The orchestrator checks the team kill switch before creating a run, so a halted team makes no LLM call and creates no run; the runtime also checks before every LLM step and every tool call.
 - 2026-12-20 Phase 2: Run state is in memory and a run must be driven by one caller at a time; persistent, concurrency-safe run state moves with the Firestore stores to Phase 3.
 - 2026-12-20 Phase 3A: First apply is minimal: APIs, service accounts, 4 secret slots (no values), Firestore, research-lake bucket. Pub/Sub, BigQuery and the run/scheduler APIs are deferred to 3B. Market data uses a SEPARATE Alpaca paper account (alpaca-data-*) readable only by svc-ingest; trading keys (alpaca-paper-*) are readable only by svc-executor. IAM is per-secret, never project-level; a pytest guards this.
+- 2026-12-20 Phase 3B: Ingest talks to Alpaca through its own GET-only httpx2 client with a (host, path) allowlist (bars, corporate actions, calendar), not alpaca-py, so no trading client exists in the environment; tests check imports, endpoints and that alpaca-py is not installed.
+- 2026-12-20 Phase 3B: Operator scripts that read secrets run under the owner's ADC (Owner role), not by impersonating service accounts, to avoid a TokenCreator IAM grant. Services will read as their own SA once deployed.
+- 2026-12-20 Phase 3B: Lake stores regular-hours bars only (filtered locally with Alpaca's calendar; the bars API has no RTH option), raw prices, plus a corporate-actions table. Split adjustment is a DuckDB view; dividends are not adjusted.
+- 2026-12-20 Phase 3B: Lake chunk = (symbol, calendar year) = one Parquet file. A chunk is recorded in the manifest only after its file is atomically replaced; merges dedupe on ts (newest fetch wins). The current year is always re-fetched.
+- 2026-12-20 Phase 3B: Feed default is SIP (Alpaca docs, read 2026-12-20: Basic plan historical data "Since 2016", limited only for the "latest 15 minutes", 200 calls/min). Pending proof by `kestrel_ingest probe`; a lake built from one feed refuses to mix in another.
+- 2026-12-20 Phase 3B: HTTP library is httpx2==2.18.1 (already locked as a dev dep): PyPI owner is the pydantic org, source github.com/pydantic/httpx2, Trusted Publishing attestations, author Tom Christie; it describes itself as Pydantic's continuation of httpx. Keys pass through it, so it stays pinned exactly.
+- 2026-12-20 Phase 3B: Download fetches the calendar 14 days past `end` and requires a session on or after `end`, so weekend/holiday end dates are provably covered. Calendar and corporate-actions tables are merged (never replaced) so narrower re-runs cannot drop older splits; a stored calendar day that changes raises.
+- 2026-12-20 Phase 3B: Research-lake bucket lifecycle: delete noncurrent object versions 30 days after they become noncurrent; live objects are never aged out.
 
 ## Follow-ups (open; tagged with the phase that must fix them)
 
@@ -45,7 +53,10 @@ One line per non-obvious decision. Newest last.
 - [Phase 3] Audit log storage: append-only sink (GCS bucket lock or BigQuery with no update/delete IAM) plus head hash stored outside the log under the governance SA; the in-memory log can be bypassed from inside Python.
 - [Phase 3] Kill-switch flags fail closed when missing: seed an explicit `false` flag for global and every team at bootstrap, and document it in RUNBOOK.
 - [Done, Phase 2] `kestrel_core/types.py` and `calendar.py` shadowed stdlib modules; renamed to domain_types.py and market_calendar.py.
-- [Phase 3] Alpaca calendar API CalendarSource (paper); verify holidays and early closes against real Alpaca data. Test fixtures were not checked against it.
+- [Phase 3B, partly done] AlpacaCalendarSource is built (kestrel_ingest.alpaca_calendar). Still open: snapshot the real 2026 calendar (`python -m kestrel_ingest calendar --start 2026-01-01 --end 2026-12-31 --out tests/fixtures/alpaca_calendar_2026.json`) and test the Phase 1 fixture holidays/early closes against it.
+- [Phase 3B] The Alpaca calendar endpoint's doc page returned 404 when checked; the parser assumes rows with date/open/close as "HH:MM". `probe` prints Thanksgiving 2016 week to confirm before the full download.
+- [Phase 3B] Corporate actions: unverified whether start/end filter on ex_date or process_date; we query year by year and dedupe by id. Check NVDA's 2021 and 2024 splits appear in the table after the first download.
+- [Phase 4] Dividend (total-return) adjustment is not in the lake views; add it if a strategy needs it.
 - [Phase 6] Approver identity is caller-asserted; bind Principal to the IAP-authenticated identity.
 - [Phase 8] Wire kill switches (via classify_order), sizing and RiskBook into the executor.
 - [Phase 8] RiskBook check and set_open_risk are separate steps; make check-and-reserve atomic or enforce single-threaded use in the executor.
@@ -55,7 +66,7 @@ One line per non-obvious decision. Newest last.
 - [Phase 6] Human-facing approval view for gated calls: render payload and prior_tool_results with textContent only (they contain untrusted text).
 - [Phase 3] Audit outage must never be silent: if an audit append fails, write the failure (actor, action, run_id, error type; no secrets) to a fallback local log or stderr before failing closed.
 - [Phase 3] Concurrent resume of one run must be impossible once storage is real: claim the run and consume the approval atomically (one transaction), with a forced-interleaving test proving a second resume cannot run the tool.
-- [Phase 3B] The data-only Alpaca account can still place paper orders with its keys; ingest code must use only the market-data client (add a test that ingest never imports a trading client).
-- [Phase 3B] Research-lake bucket is versioned with no lifecycle rule: add a rule deleting noncurrent versions (or keep newest K) before the SIP downloader runs, to bound storage cost.
+- [Done, Phase 3B] The data-only Alpaca account can still place paper orders with its keys; ingest uses only a GET-only market-data client (tests/ingest/test_ingest_isolation.py).
+- [Phase 3B, needs owner apply] Research-lake bucket lifecycle rule (noncurrent versions deleted after 30 days) is in infra/main.tf; apply before the first sync.
 - [Phase 8] Firestore point-in-time recovery is off (cost). Revisit before the executor persists breaker and kill-switch state.
 - [Phase 8] Google provider is pinned only to `~> 6.0`; the committed .terraform.lock.hcl fixes the exact version. Tighten the constraint before the executor's infra lands.

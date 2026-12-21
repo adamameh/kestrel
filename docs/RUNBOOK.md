@@ -1,6 +1,6 @@
 # Kestrel Runbook
 
-Status: Phase 2. No service runs and nothing trades yet. Sections marked
+Status: Phase 3B. No service runs and nothing trades yet. Sections marked
 NOT BUILT describe where the procedure will live; do not rely on them.
 
 ## Halt all trading
@@ -53,6 +53,35 @@ Check without revealing: `gcloud secrets versions list <name> --project=kestrel-
 To rotate: run the loop again with new keys, restart consumers (Phase 3B+), then
 `gcloud secrets versions disable <OLD_VERSION> --secret=<name>` and revoke the old keys in Alpaca.
 
+## Check which Alpaca account is in which slot (owner, read-only)
+Reads both pairs with your ADC and makes ONE `GET /v2/account` per pair on the
+paper host. Prints only the last 4 characters of the account number and its status.
+```sh
+KESTREL_MODE=paper KESTREL_GCP_PROJECT_ID=kestrel-agent-518402 \
+  uv run python scripts/check_alpaca_keys.py
+```
+Match each line to the account in the Alpaca dashboard. If the two lines show the
+same account, or the wrong one, the slots are swapped: re-load the keys.
+
+## Research lake (Phase 3B, owner runs network steps)
+Local first, in `data/lake/` (gitignored). Uses ONLY the `alpaca-data-*` keys and a
+GET-only market-data client (bars, corporate actions, calendar). Regular hours only,
+raw prices; split adjustment is a DuckDB view (`bars_1m_split_adj`).
+```sh
+export KESTREL_MODE=paper KESTREL_GCP_PROJECT_ID=kestrel-agent-518402
+uv run python -m kestrel_ingest probe                  # ~5 requests: SIP vs IEX, calendar, splits
+uv run python -m kestrel_ingest estimate               # offline upper bound on requests
+uv run python -m kestrel_ingest download --max-requests N   # refuses if the estimate > N (default 1000)
+uv run python -m kestrel_ingest report                 # data-quality reports in data/lake/reports/
+uv run python -m kestrel_ingest sync-command --project kestrel-agent-518402   # prints the upload command
+```
+- Re-running `download` is safe: finished years are skipped, the current year is
+  re-fetched and merged with no duplicate rows. If it stops at the request cap,
+  run it again to resume. Interrupted years are re-fetched in full.
+- The sync command uploads only; it never deletes objects in the bucket. Old
+  object versions are deleted 30 days after they stop being current (lifecycle rule).
+- Query: `from kestrel_ingest.query import query; query(Path("data/lake"), "SELECT ...")`.
+
 ## GitHub repository
 Intended repo: `kestrel`, **private**. It does not exist yet. The owner creates
 it and pushes; agents do not create repos or push.
@@ -67,8 +96,11 @@ it and pushes; agents do not create repos or push.
   read grants, Firestore `(default)`, research-lake bucket). Post-apply plan: no changes.
 - Secrets `alpaca-paper-key-id`, `alpaca-paper-secret-key`, `alpaca-data-key-id`,
   `alpaca-data-secret-key`: version 1 enabled. Nothing reads them yet (no services deployed).
+- Live IAM verified by owner (2026-12-20): each secret has exactly one
+  secret-level reader. `alpaca-paper-*` -> `svc-executor`, `alpaca-data-*` -> `svc-ingest`.
+  (Project Owner can also read them through the Owner role.)
 - Nothing runs: no Cloud Run, Scheduler, Pub/Sub or BigQuery.
-- Kill-switch flags are NOT seeded in Firestore yet (Phase 3B).
+- Kill-switch flags are NOT seeded in Firestore yet (Phase 3C).
 
 ## GCP bootstrap (project kestrel-agent-518402, us-central1) - DONE 2026-12-20
 Every command here changes cloud state, except `terraform plan`. Only the owner

@@ -1,9 +1,15 @@
 [project]
 name = "kestrel-ingest"
 version = "0.0.0"
-description = "Kestrel ingest service. Intentionally empty in Phase 0."
+description = "Kestrel ingest: market-data-only Alpaca client and research lake."
 requires-python = ">=3.12,<3.13"
-dependencies = ["kestrel-core"]
+dependencies = [
+    "duckdb==2.0.1",
+    "google-cloud-secret-manager==2.34.0",
+    "httpx2==2.18.1",
+    "kestrel-core",
+    "pyarrow==26.0.1",
+]
 
 [build-system]
 requires = ["hatchling"]

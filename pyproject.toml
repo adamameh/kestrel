@@ -74,7 +74,7 @@ mypy_path = [
     "services/command_center/src",
     ".",
 ]
-files = ["packages", "services", "tests"]
+files = ["packages", "services", "tests", "scripts"]
 explicit_package_bases = true
 exclude = ['/\.venv/', '/build/']
 
@@ -86,6 +86,11 @@ warn_required_dynamic_aliases = true
 # ---------------------------------------------------------------- pytest
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 addopts = "-ra --strict-markers --strict-config"
 xfail_strict = true
 filterwarnings = ["error"]
+
+[[tool.mypy.overrides]]
+module = ["pyarrow", "pyarrow.*"]  # pyarrow ships no type information
+ignore_missing_imports = true

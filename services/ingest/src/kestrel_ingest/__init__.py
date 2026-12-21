@@ -1,1 +1,1 @@
-"""Kestrel ingest service. Intentionally empty in Phase 0."""
+"""Kestrel ingest: market-data-only Alpaca client and the local research lake."""

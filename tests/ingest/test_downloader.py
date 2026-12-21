@@ -1,0 +1,245 @@
+"""Downloader end to end against the fake: regular hours, resumable, idempotent."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, date, datetime
+from pathlib import Path
+
+import pyarrow.parquet as pq
+import pytest
+from tests.ingest.fakes import FakeAlpaca, weekday_sessions
+
+from kestrel_core.errors import CalendarDataError
+from kestrel_ingest.alpaca_http import RequestBudgetExceeded
+from kestrel_ingest.downloader import (
+    Chunk,
+    estimate_requests,
+    last_complete_day,
+    plan_chunks,
+    run_download,
+)
+from kestrel_ingest.lake import LakeError, Manifest, partition_path
+from kestrel_ingest.query import query
+
+START, END = date(2016, 12, 28), date(2017, 1, 4)
+NOW = datetime(2017, 1, 5, 12, tzinfo=UTC)
+
+
+def _run(fake: FakeAlpaca, root: Path, **kw: object) -> object:
+    client = kw.pop("client", None) or fake.client()
+    return run_download(
+        client,  # type: ignore[arg-type]
+        root,
+        symbols=kw.pop("symbols", ["SPY", "QQQ"]),  # type: ignore[arg-type]
+        start=START,
+        end=END,
+        feed=kw.pop("feed", "sip"),  # type: ignore[arg-type]
+        now=lambda: NOW,
+        git_sha="abc123",
+        **kw,  # type: ignore[arg-type]
+    )
+
+
+def test_download_keeps_regular_hours_only(fake: FakeAlpaca, tmp_path: Path) -> None:
+    s = _run(fake, tmp_path)
+    # 5 sessions (Dec 28,29,30; Jan 3,4) x 390 minutes per symbol.
+    t = query(tmp_path, "SELECT symbol, count(*) n FROM bars_1m GROUP BY 1 ORDER BY 1")
+    assert t.to_pylist() == [{"symbol": "QQQ", "n": 1950}, {"symbol": "SPY", "n": 1950}]
+    lo_hi = query(
+        tmp_path,
+        "SELECT min(strftime(ts AT TIME ZONE 'America/New_York', '%H:%M')) lo, "
+        "max(strftime(ts AT TIME ZONE 'America/New_York', '%H:%M')) hi FROM bars_1m",
+    ).to_pylist()[0]
+    assert lo_hi == {"lo": "09:30", "hi": "15:59"}
+    # Holiday Jan 2 had bars in the fake: all dropped and counted.
+    assert s.stats.dropped_closed_day == 2 * 540  # type: ignore[attr-defined]
+    assert s.stats.dropped_outside_session == 2 * 5 * 150  # type: ignore[attr-defined]
+
+
+def test_partitions_are_symbol_year_and_utc(fake: FakeAlpaca, tmp_path: Path) -> None:
+    _run(fake, tmp_path)
+    p16, p17 = partition_path(tmp_path, "SPY", 2016), partition_path(tmp_path, "SPY", 2017)
+    assert p16.exists()
+    assert p17.exists()
+    schema = pq.read_schema(p16)
+    assert str(schema.field("ts").type) == "timestamp[us, tz=UTC]"
+    assert "symbol" not in schema.names
+    assert "year" not in schema.names
+
+
+def test_manifest_marks_past_years_complete(fake: FakeAlpaca, tmp_path: Path) -> None:
+    _run(fake, tmp_path)
+    m = json.loads(Manifest.path(tmp_path).read_text())
+    assert m["feed"] == "sip"
+    assert m["adjustment"] == "raw"
+    assert m["session_filter"] == "regular"
+    assert m["git_sha"] == "abc123"
+    assert m["chunks"]["SPY/2016"]["complete"] is True
+    assert m["chunks"]["SPY/2017"]["complete"] is False
+    assert m["chunks"]["SPY/2016"]["rows"] == 3 * 390
+    assert len(m["chunks"]["SPY/2016"]["sha256"]) == 64
+
+
+def test_rerun_is_idempotent_and_skips_complete_years(fake: FakeAlpaca, tmp_path: Path) -> None:
+    _run(fake, tmp_path)
+    first = query(tmp_path, "SELECT symbol, ts, close FROM bars_1m ORDER BY 1, 2").to_pylist()
+    fake.requests.clear()
+    s = _run(fake, tmp_path)
+    again = query(tmp_path, "SELECT symbol, ts, close FROM bars_1m ORDER BY 1, 2").to_pylist()
+    assert again == first
+    dupes = query(tmp_path, "SELECT count(*) - count(DISTINCT (symbol, ts)) d FROM bars_1m")
+    assert dupes.to_pylist() == [{"d": 0}]
+    assert sorted(s.chunks_skipped) == ["QQQ/2016", "SPY/2016"]  # type: ignore[attr-defined]
+    bar_starts = [r.url.params["start"] for r in fake.requests if r.url.path == "/v2/stocks/bars"]
+    assert all(x.startswith("2017-") for x in bar_starts)
+
+
+def test_budget_stop_keeps_finished_chunks_and_resumes(fake: FakeAlpaca, tmp_path: Path) -> None:
+    fake.page_size = 300
+    # 1 calendar + SPY/2016 (3 days x 540 bars = 6 pages) + 1 page of SPY/2017.
+    with pytest.raises(RequestBudgetExceeded):
+        _run(fake, tmp_path, client=fake.client(max_requests=8), with_actions=False)
+    m = Manifest.load_or_new(tmp_path, "sip")
+    assert set(m.chunks) == {"SPY/2016"}
+    assert not partition_path(tmp_path, "SPY", 2017).exists()
+    _run(fake, tmp_path, with_actions=False)
+    m = Manifest.load_or_new(tmp_path, "sip")
+    assert set(m.chunks) == {"SPY/2016", "SPY/2017", "QQQ/2016", "QQQ/2017"}
+
+
+def test_feed_mismatch_is_refused(fake: FakeAlpaca, tmp_path: Path) -> None:
+    _run(fake, tmp_path, symbols=["SPY"])
+    with pytest.raises(LakeError, match="mix"):
+        _run(fake, tmp_path, symbols=["SPY"], feed="iex")
+
+
+def test_calendar_gap_fails_closed_before_any_bar_request(fake: FakeAlpaca, tmp_path: Path) -> None:
+    fake.calendar_max_day = date(2017, 1, 3)
+    with pytest.raises(CalendarDataError):
+        _run(fake, tmp_path)
+    assert "/v2/stocks/bars" not in fake.paths()
+
+
+def test_corporate_actions_written(fake: FakeAlpaca, tmp_path: Path) -> None:
+    fake.actions = {
+        "forward_splits": [
+            {"id": "s1", "symbol": "SPY", "old_rate": 1, "new_rate": 2, "ex_date": "2017-01-04"}
+        ]
+    }
+    s = _run(fake, tmp_path)
+    assert s.actions == 1  # type: ignore[attr-defined]
+    assert query(tmp_path, "SELECT id FROM corporate_actions").to_pylist() == [{"id": "s1"}]
+
+
+def test_only_allowlisted_paths_were_called(fake: FakeAlpaca, tmp_path: Path) -> None:
+    _run(fake, tmp_path)
+    assert set(fake.paths()) == {"/v2/calendar", "/v2/stocks/bars", "/v1/corporate-actions"}
+    assert {r.method for r in fake.requests} == {"GET"}
+
+
+def test_start_before_2016_is_refused(fake: FakeAlpaca, tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="2016"):
+        run_download(
+            fake.client(),
+            tmp_path,
+            symbols=["SPY"],
+            start=date(2015, 12, 31),
+            end=END,
+            feed="sip",
+            now=lambda: NOW,
+        )
+
+
+def test_plan_and_estimate() -> None:
+    m = Manifest(feed="sip")
+    chunks, skipped = plan_chunks(m, ["SPY"], date(2016, 1, 1), date(2017, 3, 1))
+    assert chunks == [
+        Chunk("SPY", 2016, date(2016, 1, 1), date(2016, 12, 31)),
+        Chunk("SPY", 2017, date(2017, 1, 1), date(2017, 3, 1)),
+    ]
+    assert skipped == []
+    # 2016 has 261 weekdays -> ceil(261*960/10000)=26; Jan-Feb 2017 + Mar 1 -> 43 -> 5.
+    assert estimate_requests(chunks, date(2016, 1, 1), date(2017, 3, 1), actions=True) == (
+        26 + 5 + 1 + 2
+    )
+
+
+def test_last_complete_day_is_yesterday_in_new_york() -> None:
+    # 03:00 UTC on Jan 5 is still Jan 4 in New York.
+    assert last_complete_day(datetime(2017, 1, 5, 3, tzinfo=UTC)) == date(2017, 1, 3)
+
+
+def test_weekend_end_date_is_covered(fake: FakeAlpaca, tmp_path: Path) -> None:
+    # Sunday end: the last session (Fri) is before `end`; a later session proves coverage.
+    run_download(
+        fake.client(),
+        tmp_path,
+        symbols=["SPY"],
+        start=date(2017, 1, 3),
+        end=date(2017, 1, 8),
+        feed="sip",
+        now=lambda: NOW,
+        with_actions=False,
+    )
+    n = query(tmp_path, "SELECT count(*) n FROM bars_1m").to_pylist()
+    assert n == [{"n": 4 * 390}]  # Tue-Fri
+
+
+def test_holiday_end_date_is_covered(fake: FakeAlpaca, tmp_path: Path) -> None:
+    run_download(
+        fake.client(),
+        tmp_path,
+        symbols=["SPY"],
+        start=date(2016, 12, 29),
+        end=date(2017, 1, 2),
+        feed="sip",
+        now=lambda: NOW,
+        with_actions=False,
+    )
+    assert query(tmp_path, "SELECT count(*) n FROM bars_1m").to_pylist() == [{"n": 2 * 390}]
+
+
+def test_dst_change_moves_the_utc_open(tmp_path: Path) -> None:
+    # DST began Sun 2017-03-12: open is 14:30 UTC before, 13:30 UTC after.
+    fake = FakeAlpaca(sessions=weekday_sessions(date(2017, 3, 1), date(2017, 3, 31), set()))
+    run_download(
+        fake.client(),
+        tmp_path,
+        symbols=["SPY"],
+        start=date(2017, 3, 10),
+        end=date(2017, 3, 13),
+        feed="sip",
+        now=lambda: NOW,
+        with_actions=False,
+    )
+    t = query(
+        tmp_path,
+        "SELECT CAST(ts AS DATE) d, strftime(min(ts), '%H:%M') o, strftime(max(ts), '%H:%M') c, "
+        "count(*) n FROM bars_1m GROUP BY 1 ORDER BY 1",
+    ).to_pylist()
+    assert t == [
+        {"d": date(2017, 3, 10), "o": "14:30", "c": "20:59", "n": 390},
+        {"d": date(2017, 3, 13), "o": "13:30", "c": "19:59", "n": 390},
+    ]
+
+
+def test_narrower_rerun_keeps_calendar_and_actions(fake: FakeAlpaca, tmp_path: Path) -> None:
+    fake.actions = {
+        "forward_splits": [
+            {"id": "s1", "symbol": "SPY", "old_rate": 1, "new_rate": 2, "ex_date": "2016-12-29"}
+        ]
+    }
+    _run(fake, tmp_path, symbols=["SPY"])
+    run_download(
+        fake.client(),
+        tmp_path,
+        symbols=["SPY"],
+        start=date(2017, 1, 3),
+        end=END,
+        feed="sip",
+        now=lambda: NOW,
+    )
+    assert query(tmp_path, "SELECT id FROM corporate_actions").to_pylist() == [{"id": "s1"}]
+    days = query(tmp_path, "SELECT min(day) d FROM sessions").to_pylist()
+    assert days == [{"d": date(2016, 12, 28)}]
