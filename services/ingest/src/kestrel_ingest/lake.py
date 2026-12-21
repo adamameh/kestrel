@@ -198,6 +198,8 @@ class ChunkRecord:
     dropped_outside_session: int
     dropped_closed_day: int
     fetched_at: str
+    # Older manifests lack this; it fills in when the chunk is re-fetched.
+    closed_days: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 @dataclass

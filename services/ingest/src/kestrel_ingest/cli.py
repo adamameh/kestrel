@@ -184,6 +184,11 @@ def cmd_download(args: argparse.Namespace) -> int:
         f"{s.stats.dropped_closed_day} closed-day dropped, {s.actions} corporate actions, "
         f"{s.requests} requests"
     )
+    for d, info in sorted(s.stats.closed_days.items()):
+        _out(
+            f"  closed-day bars {d}: {info['bars']} bars, volume {info['volume']}, "
+            f"{info['first']}-{info['last']} ET"
+        )
     return 0
 
 

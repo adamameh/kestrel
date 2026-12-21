@@ -195,6 +195,7 @@ def run_download(  # noqa: PLR0913 - keyword-only run settings
             requests=client.request_count - before,
             dropped_outside_session=stats.dropped_outside_session,
             dropped_closed_day=stats.dropped_closed_day,
+            closed_days=dict(sorted(stats.closed_days.items())),
             fetched_at=now().astimezone(UTC).isoformat(),
         )
         manifest.save(root)

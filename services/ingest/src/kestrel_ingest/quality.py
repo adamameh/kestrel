@@ -183,6 +183,10 @@ def build_report(root: Path, symbol: str, con: duckdb.DuckDBPyConnection) -> dic
             v["dropped_outside_session"] for v in recs.values()
         )
         r["downloader_dropped_closed_day"] = sum(v["dropped_closed_day"] for v in recs.values())
+        # Bars Alpaca returned on days the calendar says were closed (dropped).
+        r["downloader_closed_day_detail"] = {
+            d: info for v in recs.values() for d, info in sorted(v.get("closed_days", {}).items())
+        }
         r["incomplete_years"] = sorted(k for k, v in recs.items() if not v["complete"])
     return r
 

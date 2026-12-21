@@ -249,3 +249,42 @@ def test_default_universe() -> None:
     from kestrel_ingest.downloader import DEFAULT_SYMBOLS  # noqa: PLC0415
 
     assert DEFAULT_SYMBOLS == ("QQQ", "TLT", "GLD", "XLE")
+
+
+def test_closed_day_bars_are_recorded_by_date(fake: FakeAlpaca, tmp_path: Path) -> None:
+    _run(fake, tmp_path, symbols=["TLT"], with_actions=False)
+    rec = Manifest.load_or_new(tmp_path, "sip").chunks["TLT/2017"]
+    # The fake serves 08:00-17:00 ET bars on the 2017-01-02 holiday, volume 100..639.
+    assert rec.closed_days == {
+        "2017-01-02": {
+            "bars": 540,
+            "volume": sum(range(100, 640)),
+            "first": "08:00",
+            "last": "16:59",
+        }
+    }
+    assert rec.dropped_closed_day == 540
+    assert Manifest.load_or_new(tmp_path, "sip").chunks["TLT/2016"].closed_days == {}
+
+
+def test_old_manifest_without_closed_days_still_loads(tmp_path: Path) -> None:
+    old = {
+        "version": 1, "feed": "sip", "adjustment": "raw", "session_filter": "regular",
+        "git_sha": None,
+        "chunks": {"TLT/2016": {"fetched_through": "2016-12-31", "complete": True, "rows": 1,
+                                "sha256": "x", "requests": 1, "dropped_outside_session": 0,
+                                "dropped_closed_day": 3, "fetched_at": "t"}},
+    }  # fmt: skip
+    Manifest.path(tmp_path).write_text(json.dumps(old))
+    m = Manifest.load_or_new(tmp_path, "sip")
+    assert m.chunks["TLT/2016"].closed_days == {}
+    assert m.is_complete("TLT", 2016)
+
+
+def test_quality_report_lists_closed_day_detail(fake: FakeAlpaca, tmp_path: Path) -> None:
+    from kestrel_ingest.quality import write_reports  # noqa: PLC0415
+
+    _run(fake, tmp_path, symbols=["TLT"], with_actions=False)
+    [r] = write_reports(tmp_path, ["TLT"])
+    assert list(r["downloader_closed_day_detail"]) == ["2017-01-02"]
+    assert r["downloader_closed_day_detail"]["2017-01-02"]["bars"] == 540

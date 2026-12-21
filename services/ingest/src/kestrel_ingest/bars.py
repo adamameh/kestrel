@@ -12,13 +12,13 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from typing import Any, Final
 
 import pyarrow as pa
 
-from kestrel_core.market_calendar import Session
+from kestrel_core.market_calendar import EXCHANGE_TZ, Session
 from kestrel_ingest.alpaca_http import STOCK_BARS_URL, ReadOnlyAlpacaClient
 
 __all__ = [
@@ -152,11 +152,33 @@ class FilterStats:
     kept: int = 0
     dropped_outside_session: int = 0  # pre/post market on a trading day
     dropped_closed_day: int = 0  # any bar on a day the calendar says is closed
+    # Per closed day (exchange-local ISO date): bar count, volume, first/last bar
+    # time in exchange-local HH:MM. Kept so closed-day bars can be explained.
+    closed_days: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+    def note_closed_day(self, day: date, local_hhmm: str, volume: int) -> None:
+        self.dropped_closed_day += 1
+        rec = self.closed_days.setdefault(
+            day.isoformat(), {"bars": 0, "volume": 0, "first": local_hhmm, "last": local_hhmm}
+        )
+        rec["bars"] += 1
+        rec["volume"] += volume
+        rec["first"] = min(rec["first"], local_hhmm)
+        rec["last"] = max(rec["last"], local_hhmm)
 
     def add(self, other: FilterStats) -> None:
         self.kept += other.kept
         self.dropped_outside_session += other.dropped_outside_session
         self.dropped_closed_day += other.dropped_closed_day
+        for d, o in other.closed_days.items():
+            rec = self.closed_days.get(d)
+            if rec is None:
+                self.closed_days[d] = dict(o)
+                continue
+            rec["bars"] += o["bars"]
+            rec["volume"] += o["volume"]
+            rec["first"] = min(rec["first"], o["first"])
+            rec["last"] = max(rec["last"], o["last"])
 
 
 def filter_regular_hours(
@@ -180,7 +202,8 @@ def filter_regular_hours(
             raise BarParseError(f"bar on {day.isoformat()} is outside calendar coverage")
         s = sessions.get(day)
         if s is None:
-            stats.dropped_closed_day += 1
+            local = r["ts"].astimezone(EXCHANGE_TZ).strftime("%H:%M")
+            stats.note_closed_day(day, local, int(r.get("volume", 0)))
         elif s.open_utc <= r["ts"] < s.close_utc:
             kept.append(r)
         else:
