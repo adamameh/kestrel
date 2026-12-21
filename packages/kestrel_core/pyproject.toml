@@ -3,7 +3,11 @@ name = "kestrel-core"
 version = "0.0.0"
 description = "Kestrel core: types, config, calendar, sizing, risk, audit, registry."
 requires-python = ">=3.12,<3.13"
-dependencies = ["pydantic>=2.7", "pydantic-settings>=2.3"]
+dependencies = [
+    "pydantic>=2.7",
+    "pydantic-settings>=2.3",
+    "tzdata>=2024.1",
+]
 
 [build-system]
 requires = ["hatchling"]

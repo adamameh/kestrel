@@ -1,13 +1,23 @@
 # Kestrel Runbook
 
-Status: Phase 0. No service runs and nothing trades yet. Sections marked
+Status: Phase 1. No service runs and nothing trades yet. Sections marked
 NOT BUILT describe where the procedure will live; do not rely on them.
 
 ## Halt all trading
-NOT BUILT (Phase 1: Firestore kill-switch flags; Phase 8: executor honours them).
+NOT BUILT. The kill-switch logic exists (Phase 1, see below); the Firestore store and the executor honouring it (Phase 8) do not.
 
 ## Kill switches (global and per team)
-NOT BUILT (Phase 1).
+LOGIC BUILT, NOT WIRED (Phase 1: `kestrel_core.kill_switch`, in-memory store only;
+the Firestore store and the executor wiring are still NOT BUILT).
+How they behave:
+- Scopes: `global`, plus one per team id. Global halts every team.
+- Fail closed: a missing flag or an unreachable store counts as HALTED. Every
+  team needs an explicit `false` flag before it can act.
+- Halted blocks entries, risk increases and agent actions.
+- Halted NEVER blocks a flatten or a risk-reducing order (a partial close, a
+  tightened stop, cancelling an entry order). Order kind is derived from position
+  and order (`classify_order`); a flip through zero counts as an entry.
+- Every guard decision, halt and resume is written to the audit log.
 
 ## Flatten all positions
 NOT BUILT (Phase 8). Until then there is no executor and no positions.
