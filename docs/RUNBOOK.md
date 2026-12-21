@@ -158,6 +158,17 @@ uv run python -m kestrel_ingest sync-command --project kestrel-agent-518402   # 
   object versions are deleted 30 days after they stop being current (lifecycle rule).
 - Query: `from kestrel_ingest.query import query; query(Path("data/lake"), "SELECT ...")`.
 
+## Backtester (Phase 4A, local only)
+
+Runs a strategy spec over the local lake (`data/lake`) at 1x/2x/3x costs. It uses no network, cloud or broker.
+
+    uv run python -m kestrel_backtester run --spec SPEC.json --risk RISK.json \
+        --start 2024-01-02 --end 2024-12-31 [--equity 100000] [--leverage 1]
+
+- It refuses to run (exit 2) until `config/backtest_costs.json` has `approved_by` and `approved_on`. The owner approves the cost numbers first.
+- Output goes to `data/backtests/<strategy>-<spec>-<costs>-<data>/stress_{1,2,3}x.json` (gitignored). Each file carries git SHA, spec, config and data hashes. Trades use the scorecard's PaperTrade format.
+- Indicators warm up inside the date range, so the first sessions may produce no entries.
+
 ## GitHub repository
 Private repo `github.com/adamameh/kestrel` (created 2026-12-20), all branches
 pushed; default branch `main`. Only the owner pushes; agents never push or

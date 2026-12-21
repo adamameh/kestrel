@@ -12,9 +12,8 @@ from collections.abc import Iterable, Iterator
 from datetime import date
 from typing import Any, Final
 
-import pyarrow as pa
-
 from kestrel_ingest.alpaca_http import CORPORATE_ACTIONS_URL, ReadOnlyAlpacaClient
+from kestrel_lake.schemas import ACTION_SCHEMA
 
 __all__ = [
     "ACTION_SCHEMA",
@@ -30,20 +29,6 @@ _GROUPS: Final = {
     "cash_dividends": "cash_dividend",
 }
 PAGE_LIMIT: Final = 1000
-
-ACTION_SCHEMA: Final = pa.schema(
-    [
-        pa.field("id", pa.string(), nullable=False),
-        pa.field("symbol", pa.string(), nullable=False),
-        pa.field("type", pa.string(), nullable=False),
-        pa.field("ex_date", pa.date32(), nullable=False),
-        pa.field("process_date", pa.date32(), nullable=True),
-        pa.field("old_rate", pa.float64(), nullable=True),
-        pa.field("new_rate", pa.float64(), nullable=True),
-        pa.field("cash_rate", pa.float64(), nullable=True),
-        pa.field("special", pa.bool_(), nullable=True),
-    ]
-)
 
 
 class CorporateActionParseError(ValueError):

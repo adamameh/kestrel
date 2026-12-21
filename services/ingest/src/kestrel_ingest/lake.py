@@ -22,7 +22,7 @@ import os
 import tempfile
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any, Final
 
@@ -32,7 +32,8 @@ import pyarrow.parquet as pq
 
 from kestrel_core.market_calendar import EXCHANGE_TZ, SessionSpec
 from kestrel_ingest.bars import BAR_SCHEMA
-from kestrel_ingest.corporate_actions import ACTION_SCHEMA
+from kestrel_lake.reader import read_sessions
+from kestrel_lake.schemas import ACTION_SCHEMA, SESSION_SCHEMA, LakeError
 
 __all__ = [
     "DEFAULT_ROOT",
@@ -50,20 +51,6 @@ __all__ = [
 
 DEFAULT_ROOT: Final = Path("data/lake")
 MANIFEST_VERSION: Final = 1
-
-SESSION_SCHEMA: Final = pa.schema(
-    [
-        pa.field("day", pa.date32(), nullable=False),
-        pa.field("open_local", pa.string(), nullable=False),  # "HH:MM" exchange time
-        pa.field("close_local", pa.string(), nullable=False),
-        pa.field("open_utc", pa.timestamp("us", tz="UTC"), nullable=False),
-        pa.field("close_utc", pa.timestamp("us", tz="UTC"), nullable=False),
-    ]
-)
-
-
-class LakeError(RuntimeError):
-    """The lake on disk is inconsistent with the request (e.g. feed mismatch)."""
 
 
 def atomic_write_bytes(path: Path, data: bytes) -> None:
@@ -155,18 +142,6 @@ def write_sessions(root: Path, sessions: Sequence[SessionSpec]) -> None:
     _atomic_write_table(
         root / "calendar" / "sessions.parquet", pa.Table.from_pylist(rows, schema=SESSION_SCHEMA)
     )
-
-
-def read_sessions(root: Path) -> list[SessionSpec]:
-    path = root / "calendar" / "sessions.parquet"
-    if not path.exists():
-        raise LakeError("no calendar in the lake; run the download first")
-    out = []
-    for r in pq.read_table(path).to_pylist():
-        oh, om = (int(x) for x in r["open_local"].split(":"))
-        ch, cm = (int(x) for x in r["close_local"].split(":"))
-        out.append(SessionSpec(day=r["day"], open=time(oh, om), close=time(ch, cm)))
-    return out
 
 
 def write_actions(root: Path, rows: list[dict[str, Any]]) -> int:

@@ -1,9 +1,9 @@
 [project]
 name = "kestrel-backtester"
 version = "0.0.0"
-description = "Kestrel backtester service. Intentionally empty in Phase 0."
+description = "Kestrel backtester: deterministic intraday simulation of strategy specs over the local lake."
 requires-python = ">=3.12,<3.13"
-dependencies = ["kestrel-core"]
+dependencies = ["kestrel-core", "kestrel-lake", "pydantic>=2.7"]
 
 [build-system]
 requires = ["hatchling"]
@@ -14,3 +14,4 @@ packages = ["src/kestrel_backtester"]
 
 [tool.uv.sources]
 kestrel-core = { workspace = true }
+kestrel-lake = { workspace = true }

@@ -1,1 +1,1 @@
-"""Kestrel backtester service. Intentionally empty in Phase 0."""
+"""Kestrel backtester: simulates strategy specs; all decisions come from kestrel_core."""

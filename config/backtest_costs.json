@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "note": "Proposed by Claude (Phase 4A); approved by the owner 2026-12-21 as proposed. Commission 0 must be revisited before Phase 11 (IBKR charges commissions). sell_fee_bps is a placeholder to verify against Alpaca's fee schedule.",
+  "approved_by": "adam",
+  "approved_on": "2026-12-21",
+  "symbols": {
+    "QQQ": {
+      "commission_bps": "0",
+      "half_spread_bps": "1.0",
+      "slippage_bps": "2.0",
+      "sell_fee_bps": "0.5"
+    },
+    "XLE": {
+      "commission_bps": "0",
+      "half_spread_bps": "2.0",
+      "slippage_bps": "3.0",
+      "sell_fee_bps": "0.5"
+    },
+    "GLD": {
+      "commission_bps": "0",
+      "half_spread_bps": "2.0",
+      "slippage_bps": "4.0",
+      "sell_fee_bps": "0.5"
+    },
+    "TLT": {
+      "commission_bps": "0",
+      "half_spread_bps": "2.0",
+      "slippage_bps": "4.0",
+      "sell_fee_bps": "0.5"
+    }
+  },
+  "stale": {
+    "thin_trades_1m": 20,
+    "thin_trades_5m": 60,
+    "thin_multiplier": "2",
+    "gap_multiplier": "2"
+  }
+}

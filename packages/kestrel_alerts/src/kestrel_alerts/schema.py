@@ -20,11 +20,12 @@ from __future__ import annotations
 
 from decimal import Decimal
 from enum import StrEnum
-from typing import Annotated, Final, Self
+from typing import Annotated, Self
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-from kestrel_core.domain_types import ID_PATTERN, Direction, Symbol, UtcDatetime
+from kestrel_core.domain_types import Direction, Symbol, UtcDatetime
+from kestrel_core.trades import BPS, OrderSide, StrategyId, slippage_bps
 
 __all__ = [
     "BPS",
@@ -38,16 +39,14 @@ __all__ = [
     "FillStatus",
     "OrderSide",
     "SizingInfo",
+    "StrategyId",
     "TradeAlert",
     "TradePlan",
     "slippage_bps",
 ]
 
-BPS: Final = Decimal(10_000)
-
 # Free text that may later carry third-party content is bounded and single-line-ish.
 ShortText = Annotated[str, StringConstraints(min_length=1, max_length=280, strip_whitespace=True)]
-StrategyId = Annotated[str, StringConstraints(pattern=ID_PATTERN)]
 Tag = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]{0,31}$")]
 
 _FROZEN = ConfigDict(frozen=True, extra="forbid")
@@ -73,11 +72,6 @@ class FillState(StrEnum):
     BLOCKED = "BLOCKED"
 
 
-class OrderSide(StrEnum):
-    BUY = "buy"
-    SELL = "sell"
-
-
 class BlockedRule(StrEnum):
     """Every rule that can block an entry. Values are stable ids for audit and alerts."""
 
@@ -90,14 +84,6 @@ class BlockedRule(StrEnum):
     RISK_INVALID_INPUT = "risk_invalid_input"
     MARKET_CLOSED = "market_closed"
     STALE_SIGNAL = "stale_signal"
-
-
-def slippage_bps(side: OrderSide, signal_price: Decimal, fill_price: Decimal) -> Decimal:
-    """Slippage in basis points; positive = adverse (paid more / received less)."""
-    if signal_price <= 0 or fill_price <= 0:
-        raise ValueError("prices must be > 0")
-    diff = fill_price - signal_price if side is OrderSide.BUY else signal_price - fill_price
-    return (diff / signal_price * BPS).quantize(Decimal("0.01"))
 
 
 class SizingInfo(BaseModel):

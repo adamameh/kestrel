@@ -8,6 +8,7 @@ dependencies = [
     "google-cloud-secret-manager==2.34.0",
     "httpx2==2.18.1",
     "kestrel-core",
+    "kestrel-lake",
     "pyarrow==26.0.1",
 ]
 
@@ -20,3 +21,4 @@ packages = ["src/kestrel_ingest"]
 
 [tool.uv.sources]
 kestrel-core = { workspace = true }
+kestrel-lake = { workspace = true }

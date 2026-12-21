@@ -1,0 +1,43 @@
+"""Parquet schemas of the lake tables that readers depend on.
+
+Owned here so the writer (``kestrel_ingest``) and every reader agree on one
+definition. Bars keep their schema in ``kestrel_ingest.bars`` (only the writer
+builds bar tables).
+"""
+
+from __future__ import annotations
+
+from typing import Final
+
+import pyarrow as pa
+
+__all__ = ["ACTION_SCHEMA", "SESSION_SCHEMA", "LakeError"]
+
+
+class LakeError(RuntimeError):
+    """The lake on disk is inconsistent with the request (e.g. feed mismatch)."""
+
+
+ACTION_SCHEMA: Final = pa.schema(
+    [
+        pa.field("id", pa.string(), nullable=False),
+        pa.field("symbol", pa.string(), nullable=False),
+        pa.field("type", pa.string(), nullable=False),
+        pa.field("ex_date", pa.date32(), nullable=False),
+        pa.field("process_date", pa.date32(), nullable=True),
+        pa.field("old_rate", pa.float64(), nullable=True),
+        pa.field("new_rate", pa.float64(), nullable=True),
+        pa.field("cash_rate", pa.float64(), nullable=True),
+        pa.field("special", pa.bool_(), nullable=True),
+    ]
+)
+
+SESSION_SCHEMA: Final = pa.schema(
+    [
+        pa.field("day", pa.date32(), nullable=False),
+        pa.field("open_local", pa.string(), nullable=False),  # "HH:MM" exchange time
+        pa.field("close_local", pa.string(), nullable=False),
+        pa.field("open_utc", pa.timestamp("us", tz="UTC"), nullable=False),
+        pa.field("close_utc", pa.timestamp("us", tz="UTC"), nullable=False),
+    ]
+)

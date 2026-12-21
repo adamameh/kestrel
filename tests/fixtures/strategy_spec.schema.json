@@ -1,0 +1,648 @@
+{
+  "$defs": {
+    "Atr": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "atr",
+          "default": "atr",
+          "title": "Kind",
+          "type": "string"
+        },
+        "period": {
+          "maximum": 390,
+          "minimum": 1,
+          "title": "Period",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "period"
+      ],
+      "title": "Atr",
+      "type": "object"
+    },
+    "AtrStop": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "atr",
+          "default": "atr",
+          "title": "Kind",
+          "type": "string"
+        },
+        "multiple": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0.0,
+              "maximum": 20.0,
+              "type": "number"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Multiple"
+        },
+        "period": {
+          "maximum": 390,
+          "minimum": 1,
+          "title": "Period",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "period",
+        "multiple"
+      ],
+      "title": "AtrStop",
+      "type": "object"
+    },
+    "Comparison": {
+      "additionalProperties": false,
+      "properties": {
+        "left": {
+          "discriminator": {
+            "mapping": {
+              "atr": "#/$defs/Atr",
+              "const": "#/$defs/Const",
+              "ema": "#/$defs/Ema",
+              "minutes_since_open": "#/$defs/MinutesSinceOpen",
+              "minutes_to_close": "#/$defs/MinutesToClose",
+              "price": "#/$defs/Price",
+              "ret": "#/$defs/Ret",
+              "rolling_high": "#/$defs/RollingHigh",
+              "rolling_low": "#/$defs/RollingLow",
+              "sma": "#/$defs/Sma",
+              "vwap_dist": "#/$defs/VwapDist"
+            },
+            "propertyName": "kind"
+          },
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Price"
+            },
+            {
+              "$ref": "#/$defs/Sma"
+            },
+            {
+              "$ref": "#/$defs/Ema"
+            },
+            {
+              "$ref": "#/$defs/Ret"
+            },
+            {
+              "$ref": "#/$defs/RollingHigh"
+            },
+            {
+              "$ref": "#/$defs/RollingLow"
+            },
+            {
+              "$ref": "#/$defs/Atr"
+            },
+            {
+              "$ref": "#/$defs/VwapDist"
+            },
+            {
+              "$ref": "#/$defs/MinutesSinceOpen"
+            },
+            {
+              "$ref": "#/$defs/MinutesToClose"
+            },
+            {
+              "$ref": "#/$defs/Const"
+            }
+          ],
+          "title": "Left"
+        },
+        "op": {
+          "$ref": "#/$defs/Op"
+        },
+        "right": {
+          "discriminator": {
+            "mapping": {
+              "atr": "#/$defs/Atr",
+              "const": "#/$defs/Const",
+              "ema": "#/$defs/Ema",
+              "minutes_since_open": "#/$defs/MinutesSinceOpen",
+              "minutes_to_close": "#/$defs/MinutesToClose",
+              "price": "#/$defs/Price",
+              "ret": "#/$defs/Ret",
+              "rolling_high": "#/$defs/RollingHigh",
+              "rolling_low": "#/$defs/RollingLow",
+              "sma": "#/$defs/Sma",
+              "vwap_dist": "#/$defs/VwapDist"
+            },
+            "propertyName": "kind"
+          },
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Price"
+            },
+            {
+              "$ref": "#/$defs/Sma"
+            },
+            {
+              "$ref": "#/$defs/Ema"
+            },
+            {
+              "$ref": "#/$defs/Ret"
+            },
+            {
+              "$ref": "#/$defs/RollingHigh"
+            },
+            {
+              "$ref": "#/$defs/RollingLow"
+            },
+            {
+              "$ref": "#/$defs/Atr"
+            },
+            {
+              "$ref": "#/$defs/VwapDist"
+            },
+            {
+              "$ref": "#/$defs/MinutesSinceOpen"
+            },
+            {
+              "$ref": "#/$defs/MinutesToClose"
+            },
+            {
+              "$ref": "#/$defs/Const"
+            }
+          ],
+          "title": "Right"
+        }
+      },
+      "required": [
+        "left",
+        "op",
+        "right"
+      ],
+      "title": "Comparison",
+      "type": "object"
+    },
+    "Condition": {
+      "additionalProperties": false,
+      "description": "All comparisons must hold (logical AND). A None operand makes it false.",
+      "properties": {
+        "all_of": {
+          "items": {
+            "$ref": "#/$defs/Comparison"
+          },
+          "maxItems": 8,
+          "minItems": 1,
+          "title": "All Of",
+          "type": "array"
+        }
+      },
+      "required": [
+        "all_of"
+      ],
+      "title": "Condition",
+      "type": "object"
+    },
+    "Const": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "const",
+          "default": "const",
+          "title": "Kind",
+          "type": "string"
+        },
+        "value": {
+          "maximum": 1000000000.0,
+          "minimum": -1000000000.0,
+          "title": "Value",
+          "type": "number"
+        }
+      },
+      "required": [
+        "value"
+      ],
+      "title": "Const",
+      "type": "object"
+    },
+    "Direction": {
+      "enum": [
+        "long",
+        "short"
+      ],
+      "title": "Direction",
+      "type": "string"
+    },
+    "Ema": {
+      "additionalProperties": false,
+      "properties": {
+        "field": {
+          "$ref": "#/$defs/PriceField",
+          "default": "close"
+        },
+        "kind": {
+          "const": "ema",
+          "default": "ema",
+          "title": "Kind",
+          "type": "string"
+        },
+        "period": {
+          "maximum": 390,
+          "minimum": 2,
+          "title": "Period",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "period"
+      ],
+      "title": "Ema",
+      "type": "object"
+    },
+    "Hypothesis": {
+      "additionalProperties": false,
+      "description": "Who is on the other side, and why the edge should persist (CLAUDE.md).",
+      "properties": {
+        "counterparty": {
+          "maxLength": 1000,
+          "minLength": 20,
+          "title": "Counterparty",
+          "type": "string"
+        },
+        "why_persists": {
+          "maxLength": 1000,
+          "minLength": 20,
+          "title": "Why Persists",
+          "type": "string"
+        }
+      },
+      "required": [
+        "counterparty",
+        "why_persists"
+      ],
+      "title": "Hypothesis",
+      "type": "object"
+    },
+    "MinutesSinceOpen": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "minutes_since_open",
+          "default": "minutes_since_open",
+          "title": "Kind",
+          "type": "string"
+        }
+      },
+      "title": "MinutesSinceOpen",
+      "type": "object"
+    },
+    "MinutesToClose": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "minutes_to_close",
+          "default": "minutes_to_close",
+          "title": "Kind",
+          "type": "string"
+        }
+      },
+      "title": "MinutesToClose",
+      "type": "object"
+    },
+    "Op": {
+      "enum": [
+        "gt",
+        "ge",
+        "lt",
+        "le",
+        "crosses_above",
+        "crosses_below"
+      ],
+      "title": "Op",
+      "type": "string"
+    },
+    "PercentStop": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "percent",
+          "default": "percent",
+          "title": "Kind",
+          "type": "string"
+        },
+        "pct": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0.0,
+              "maximum": 20.0,
+              "type": "number"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Pct"
+        }
+      },
+      "required": [
+        "pct"
+      ],
+      "title": "PercentStop",
+      "type": "object"
+    },
+    "Price": {
+      "additionalProperties": false,
+      "properties": {
+        "field": {
+          "$ref": "#/$defs/PriceField",
+          "default": "close"
+        },
+        "kind": {
+          "const": "price",
+          "default": "price",
+          "title": "Kind",
+          "type": "string"
+        }
+      },
+      "title": "Price",
+      "type": "object"
+    },
+    "PriceField": {
+      "enum": [
+        "open",
+        "high",
+        "low",
+        "close"
+      ],
+      "title": "PriceField",
+      "type": "string"
+    },
+    "Ret": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "ret",
+          "default": "ret",
+          "title": "Kind",
+          "type": "string"
+        },
+        "period": {
+          "maximum": 390,
+          "minimum": 1,
+          "title": "Period",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "period"
+      ],
+      "title": "Ret",
+      "type": "object"
+    },
+    "RollingHigh": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "rolling_high",
+          "default": "rolling_high",
+          "title": "Kind",
+          "type": "string"
+        },
+        "period": {
+          "maximum": 390,
+          "minimum": 1,
+          "title": "Period",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "period"
+      ],
+      "title": "RollingHigh",
+      "type": "object"
+    },
+    "RollingLow": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "rolling_low",
+          "default": "rolling_low",
+          "title": "Kind",
+          "type": "string"
+        },
+        "period": {
+          "maximum": 390,
+          "minimum": 1,
+          "title": "Period",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "period"
+      ],
+      "title": "RollingLow",
+      "type": "object"
+    },
+    "Sma": {
+      "additionalProperties": false,
+      "properties": {
+        "field": {
+          "$ref": "#/$defs/PriceField",
+          "default": "close"
+        },
+        "kind": {
+          "const": "sma",
+          "default": "sma",
+          "title": "Kind",
+          "type": "string"
+        },
+        "period": {
+          "maximum": 390,
+          "minimum": 2,
+          "title": "Period",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "period"
+      ],
+      "title": "Sma",
+      "type": "object"
+    },
+    "Target": {
+      "additionalProperties": false,
+      "properties": {
+        "r_multiple": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0.0,
+              "maximum": 20.0,
+              "type": "number"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "R Multiple"
+        }
+      },
+      "required": [
+        "r_multiple"
+      ],
+      "title": "Target",
+      "type": "object"
+    },
+    "VwapDist": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "vwap_dist",
+          "default": "vwap_dist",
+          "title": "Kind",
+          "type": "string"
+        }
+      },
+      "title": "VwapDist",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "bar_minutes": {
+      "enum": [
+        1,
+        5
+      ],
+      "title": "Bar Minutes",
+      "type": "integer"
+    },
+    "direction": {
+      "$ref": "#/$defs/Direction"
+    },
+    "entry": {
+      "$ref": "#/$defs/Condition"
+    },
+    "entry_cutoff_minutes": {
+      "default": 0,
+      "maximum": 390,
+      "minimum": 0,
+      "title": "Entry Cutoff Minutes",
+      "type": "integer"
+    },
+    "entry_start_minutes": {
+      "default": 0,
+      "maximum": 390,
+      "minimum": 0,
+      "title": "Entry Start Minutes",
+      "type": "integer"
+    },
+    "exit": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Condition"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "hypothesis": {
+      "$ref": "#/$defs/Hypothesis"
+    },
+    "max_bars_held": {
+      "anyOf": [
+        {
+          "maximum": 390,
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Max Bars Held"
+    },
+    "max_entries_per_day": {
+      "default": 1,
+      "maximum": 20,
+      "minimum": 1,
+      "title": "Max Entries Per Day",
+      "type": "integer"
+    },
+    "risk_fraction": {
+      "anyOf": [
+        {
+          "exclusiveMinimum": 0.0,
+          "maximum": 0.05,
+          "type": "number"
+        },
+        {
+          "type": "string"
+        }
+      ],
+      "title": "Risk Fraction"
+    },
+    "spec_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Spec Version",
+      "type": "integer"
+    },
+    "stop": {
+      "discriminator": {
+        "mapping": {
+          "atr": "#/$defs/AtrStop",
+          "percent": "#/$defs/PercentStop"
+        },
+        "propertyName": "kind"
+      },
+      "oneOf": [
+        {
+          "$ref": "#/$defs/AtrStop"
+        },
+        {
+          "$ref": "#/$defs/PercentStop"
+        }
+      ],
+      "title": "Stop"
+    },
+    "strategy_id": {
+      "pattern": "^[a-z][a-z0-9_-]{1,63}$",
+      "title": "Strategy Id",
+      "type": "string"
+    },
+    "target": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Target"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "universe": {
+      "items": {
+        "pattern": "^[A-Z][A-Z0-9.]{0,9}$",
+        "type": "string"
+      },
+      "maxItems": 20,
+      "minItems": 1,
+      "title": "Universe",
+      "type": "array"
+    }
+  },
+  "required": [
+    "strategy_id",
+    "hypothesis",
+    "universe",
+    "bar_minutes",
+    "direction",
+    "entry",
+    "stop",
+    "risk_fraction"
+  ],
+  "title": "StrategySpec",
+  "type": "object"
+}

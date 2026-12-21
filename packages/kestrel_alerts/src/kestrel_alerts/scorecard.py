@@ -10,59 +10,17 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from decimal import Decimal
-from typing import Final, Self
+from typing import Final
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict
 
-from kestrel_alerts.schema import OrderSide, StrategyId, slippage_bps
-from kestrel_core.domain_types import Direction, Symbol, UtcDatetime
+from kestrel_core.domain_types import UtcDatetime
+from kestrel_core.trades import PaperTrade, StrategyId
 
 __all__ = ["PaperTrade", "Scorecard", "compute_scorecard"]
 
 _CENT: Final = Decimal("0.01")
 _RATIO: Final = Decimal("0.0001")
-
-
-class PaperTrade(BaseModel):
-    """One closed paper round trip, as the executor's ledger will record it (Phase 8)."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    trade_id: str = Field(min_length=1, max_length=128)
-    strategy_id: StrategyId
-    symbol: Symbol
-    direction: Direction
-    qty: int = Field(gt=0)
-    signal_entry_price: Decimal = Field(gt=0)
-    entry_fill_price: Decimal = Field(gt=0)
-    entry_ts: UtcDatetime
-    signal_exit_price: Decimal | None = Field(default=None, gt=0)
-    exit_fill_price: Decimal = Field(gt=0)
-    exit_ts: UtcDatetime
-    fees: Decimal = Field(default=Decimal(0), ge=0)
-
-    @model_validator(mode="after")
-    def _order(self) -> Self:
-        if self.exit_ts < self.entry_ts:
-            raise ValueError("exit_ts before entry_ts")
-        return self
-
-    @property
-    def net_pnl(self) -> Decimal:
-        sign = 1 if self.direction is Direction.LONG else -1
-        return sign * (self.exit_fill_price - self.entry_fill_price) * self.qty - self.fees
-
-    @property
-    def entry_slippage_bps(self) -> Decimal:
-        side = OrderSide.BUY if self.direction is Direction.LONG else OrderSide.SELL
-        return slippage_bps(side, self.signal_entry_price, self.entry_fill_price)
-
-    @property
-    def exit_slippage_bps(self) -> Decimal | None:
-        if self.signal_exit_price is None:
-            return None
-        side = OrderSide.SELL if self.direction is Direction.LONG else OrderSide.BUY
-        return slippage_bps(side, self.signal_exit_price, self.exit_fill_price)
 
 
 class Scorecard(BaseModel):
