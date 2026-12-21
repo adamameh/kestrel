@@ -26,3 +26,16 @@ One line per non-obvious decision. Newest last.
 - 2026-12-20 Phase 1: Tools under the reserved prefix `orders.` cannot be put in any agent allowlist (hard rule 4). A service account may be shared by agents within one team but never across teams.
 - 2026-12-20 Phase 1: Approval requests expire after 24h. Only HUMAN principals on the approver list may decide, and approver ids may not collide with agent ids. An approval is single-use (consume). Principal identity is caller-asserted until IAP lands in Phase 6.
 - 2026-12-20 Phase 1: The approval queue model and in-memory implementation live in kestrel_core; runtime wiring goes in kestrel_agents (Phase 2).
+
+## Follow-ups from Phase 1 (open; tagged with the phase that must fix them)
+
+- [Phase 2] Firestore-backed KillSwitchStore, BudgetStore (transactional try_reserve) and approval queue store; none exist yet, only in-memory.
+- [Phase 2] Concurrency test may not force a race under the GIL; add a forced-interleaving test against the transactional budget store.
+- [Phase 2] Audit log storage: append-only sink (GCS bucket lock or BigQuery with no update/delete IAM) plus head hash stored outside the log under the governance SA; the in-memory log can be bypassed from inside Python.
+- [Phase 2] Kill-switch flags fail closed when missing: seed an explicit `false` flag for global and every team at bootstrap, and document it in RUNBOOK.
+- [Phase 2] `kestrel_core/types.py` and `calendar.py` shadow stdlib modules when run from inside the package folder; decide to rename or add a guard.
+- [Phase 3] Alpaca calendar API CalendarSource (paper); verify holidays and early closes against real Alpaca data. Test fixtures were not checked against it.
+- [Phase 6] Approver identity is caller-asserted; bind Principal to the IAP-authenticated identity.
+- [Phase 8] Wire kill switches (via classify_order), sizing and RiskBook into the executor.
+- [Phase 8] RiskBook check and set_open_risk are separate steps; make check-and-reserve atomic or enforce single-threaded use in the executor.
+- [Phase 8] Sizing ignores stop gap-through risk; add gap-aware limits and the drawdown breaker in the executor (the Phase 4 backtester measures gap fills).
