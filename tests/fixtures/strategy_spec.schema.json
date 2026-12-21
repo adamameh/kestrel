@@ -545,6 +545,11 @@
       ],
       "default": null
     },
+    "family_id": {
+      "pattern": "^[a-z][a-z0-9-]{2,63}$",
+      "title": "Family Id",
+      "type": "string"
+    },
     "hypothesis": {
       "$ref": "#/$defs/Hypothesis"
     },
@@ -635,6 +640,7 @@
   },
   "required": [
     "strategy_id",
+    "family_id",
     "hypothesis",
     "universe",
     "bar_minutes",

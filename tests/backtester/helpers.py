@@ -85,6 +85,7 @@ HYP = {
 def spec(**over: Any) -> StrategySpec:
     data: dict[str, Any] = {
         "strategy_id": "fixture-breakout",
+        "family_id": "fixture-family",
         "hypothesis": HYP,
         "universe": ["QQQ"],
         "bar_minutes": 1,

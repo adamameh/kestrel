@@ -7,6 +7,11 @@
 Prices are stored as float64; each is converted with ``Decimal(repr(x))`` (the
 shortest round-tripping decimal, e.g. 123.45), so no binary noise reaches money
 math.
+
+Sealed holdout (Phase 4B): every loader refuses or clips dates on or after the
+governance holdout boundary unless given a live ``HoldoutGrant`` (only promotion
+gets one). ``load_bars`` raises when asked for a sealed date instead of silently
+returning less, so a research run cannot mistake a clipped window for a full one.
 """
 
 from __future__ import annotations
@@ -23,7 +28,8 @@ import pyarrow.parquet as pq
 from kestrel_core.adjust import ActionKind, CorporateAction
 from kestrel_core.bars import Bar
 from kestrel_core.market_calendar import SessionSpec, StaticCalendarSource
-from kestrel_lake.query import connect
+from kestrel_lake.holdout import HoldoutGrant, HoldoutSealedError, readable_until
+from kestrel_lake.query import _sealed_connect
 from kestrel_lake.schemas import LakeError
 
 __all__ = ["calendar_source", "load_actions", "load_bars", "read_sessions", "to_decimal"]
@@ -37,25 +43,32 @@ def to_decimal(x: float) -> Decimal:
     return Decimal(repr(float(x)))
 
 
-def read_sessions(root: Path) -> list[SessionSpec]:
+def read_sessions(root: Path, *, grant: HoldoutGrant | None = None) -> list[SessionSpec]:
+    """Stored sessions before the holdout boundary (all of them with a live grant)."""
+    return _read_sessions(root, readable_until(grant))
+
+
+def _read_sessions(root: Path, cutoff: date | None) -> list[SessionSpec]:
     path = root / "calendar" / "sessions.parquet"
     if not path.exists():
         raise LakeError("no calendar in the lake; run the download first")
     out = []
     for r in pq.read_table(path).to_pylist():
+        if cutoff is not None and r["day"] >= cutoff:
+            continue
         oh, om = (int(x) for x in r["open_local"].split(":"))
         ch, cm = (int(x) for x in r["close_local"].split(":"))
         out.append(SessionSpec(day=r["day"], open=time(oh, om), close=time(ch, cm)))
     return out
 
 
-def calendar_source(root: Path) -> StaticCalendarSource:
+def calendar_source(root: Path, *, grant: HoldoutGrant | None = None) -> StaticCalendarSource:
     """The stored calendar as a source covering its first..last session day.
 
     Raises if two consecutive sessions are more than MAX_CLOSED_RUN_DAYS apart: the
     days in between would be reported as closed without evidence (fail safe).
     """
-    sessions = sorted(read_sessions(root), key=lambda s: s.day)
+    sessions = sorted(read_sessions(root, grant=grant), key=lambda s: s.day)
     if not sessions:
         raise LakeError("stored calendar is empty")
     for a, b in itertools.pairwise(sessions):
@@ -64,9 +77,20 @@ def calendar_source(root: Path) -> StaticCalendarSource:
     return StaticCalendarSource(sessions[0].day, sessions[-1].day, sessions)
 
 
-def load_bars(root: Path, symbol: str, start: date, end: date) -> list[Bar]:
-    """Raw 1m bars of ``symbol`` with start <= trading date <= end, oldest first."""
-    con = connect(root)
+def load_bars(
+    root: Path, symbol: str, start: date, end: date, *, grant: HoldoutGrant | None = None
+) -> list[Bar]:
+    """Raw 1m bars of ``symbol`` with start <= trading date <= end, oldest first.
+
+    Raises HoldoutSealedError if ``end`` reaches the sealed holdout without a grant.
+    """
+    cutoff = readable_until(grant)
+    if cutoff is not None and end >= cutoff:
+        raise HoldoutSealedError(
+            f"{symbol} {start.isoformat()}..{end.isoformat()} reaches the sealed holdout "
+            f"(sealed from {cutoff.isoformat()}); only promotion may read it"
+        )
+    con = _sealed_connect(root, grant)
     try:
         rows = con.execute(
             "SELECT ts, open, high, low, close, volume, trade_count, vwap FROM bars_1m "
@@ -92,9 +116,12 @@ def load_bars(root: Path, symbol: str, start: date, end: date) -> list[Bar]:
     ]
 
 
-def load_actions(root: Path, symbols: Iterable[str]) -> list[CorporateAction]:
+def load_actions(
+    root: Path, symbols: Iterable[str], *, grant: HoldoutGrant | None = None
+) -> list[CorporateAction]:
+    """Splits and cash dividends with ex_date before the holdout (all with a grant)."""
     wanted = sorted(set(symbols))
-    con = connect(root)
+    con = _sealed_connect(root, grant)
     try:
         rows = con.execute(
             "SELECT symbol, ex_date, type, old_rate, new_rate, cash_rate FROM corporate_actions "

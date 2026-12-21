@@ -49,6 +49,7 @@ __all__ = [
     "Condition",
     "Const",
     "Ema",
+    "FamilyId",
     "Hypothesis",
     "Indicator",
     "MinutesSinceOpen",
@@ -76,6 +77,9 @@ EMA_WARMUP_MULTIPLE: Final = 4
 _FROZEN = ConfigDict(frozen=True, extra="forbid")
 Period = Annotated[int, Field(ge=1, le=MAX_PERIOD)]
 Period2 = Annotated[int, Field(ge=2, le=MAX_PERIOD)]
+# A hypothesis family registered in the trial registry (Phase 4B). Every trial of
+# this spec counts against the family AND the global trial count.
+FamilyId = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9-]{2,63}$")]
 Text = Annotated[str, StringConstraints(min_length=20, max_length=1000, strip_whitespace=True)]
 
 
@@ -240,6 +244,7 @@ class StrategySpec(BaseModel):
 
     spec_version: Literal[1] = 1
     strategy_id: StrategyId
+    family_id: FamilyId
     hypothesis: Hypothesis
     universe: tuple[Symbol, ...] = Field(min_length=1, max_length=20)
     bar_minutes: Literal[1, 5]

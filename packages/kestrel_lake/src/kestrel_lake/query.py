@@ -16,21 +16,32 @@ table and adjust point-in-time with ``kestrel_core.adjust.pit_adjust`` (Phase 4A
 owner): only actions with ex_date <= the decision date, so a later dividend or
 split can never change an earlier signal.
 
+Sealed holdout (Phase 4B): the views are clipped to dates before the governance
+holdout boundary (bars by trading date, sessions by day, corporate actions by
+ex_date) unless the caller holds a live ``HoldoutGrant``. A DuckDB connection can
+still read any file with raw SQL, so this module has NO public connection or SQL
+entry point (review finding): research reads only through the typed loaders in
+``kestrel_lake.reader``, whose SQL is fixed. Ingest, which writes and checks the
+whole lake, uses ``kestrel_lake.ingest_access``. Static guards keep ``duckdb`` and
+Parquet imports inside kestrel_lake and kestrel_ingest.
+
 The connection runs with TimeZone=UTC. Regular-hours bars fall between 13:30
 and 21:00 UTC, so a bar's UTC date equals its New York trading date.
 """
 
 from __future__ import annotations
 
+from datetime import date
 from pathlib import Path
 from typing import Any
 
 import duckdb
 import pyarrow as pa
 
+from kestrel_lake.holdout import HoldoutGrant, readable_until
 from kestrel_lake.schemas import ACTION_SCHEMA
 
-__all__ = ["connect", "query"]
+__all__: list[str] = []  # private: reader (sealed) and ingest_access (unsealed) only
 
 
 def _lit(path: Path) -> str:
@@ -38,7 +49,18 @@ def _lit(path: Path) -> str:
     return "'" + str(path).replace("'", "''") + "'"
 
 
-def connect(root: Path) -> duckdb.DuckDBPyConnection:
+def _sealed_connect(root: Path, grant: HoldoutGrant | None = None) -> duckdb.DuckDBPyConnection:
+    """Views sealed at the holdout boundary unless ``grant`` is live (reader only)."""
+    return _connect(root, readable_until(grant))
+
+
+def _where(column: str, cutoff: date | None) -> str:
+    # cutoff is a date object we computed (never caller text); isoformat is safe SQL.
+    return "" if cutoff is None else f" WHERE {column} < DATE '{cutoff.isoformat()}'"
+
+
+def _connect(root: Path, cutoff: date | None) -> duckdb.DuckDBPyConnection:
+    """``cutoff``: first sealed date, or None for the whole lake (ingest/promotion)."""
     con = duckdb.connect()
     con.execute("SET TimeZone = 'UTC'")
     bars_glob = root / "bars_1m" / "symbol=*" / "year=*" / "*.parquet"
@@ -49,16 +71,17 @@ def connect(root: Path) -> duckdb.DuckDBPyConnection:
         "CREATE VIEW bars_1m AS SELECT symbol, year, ts, open, high, low, close, volume, "  # noqa: S608
         "trade_count, vwap FROM read_parquet("
         f"{_lit(bars_glob)}, hive_partitioning = true, "
-        "hive_types = {'symbol': VARCHAR, 'year': INTEGER})"
+        "hive_types = {'symbol': VARCHAR, 'year': INTEGER})" + _where("CAST(ts AS DATE)", cutoff)
     )
     con.execute(bars_sql)
     sessions = root / "calendar" / "sessions.parquet"
     if sessions.exists():
-        con.execute(f"CREATE VIEW sessions AS SELECT * FROM read_parquet({_lit(sessions)})")  # noqa: S608
+        sql = f"CREATE VIEW sessions AS SELECT * FROM read_parquet({_lit(sessions)})"  # noqa: S608
+        con.execute(sql + _where("day", cutoff))
     actions = root / "corporate_actions" / "actions.parquet"
     if actions.exists():
         sql = f"CREATE VIEW corporate_actions AS SELECT * FROM read_parquet({_lit(actions)})"  # noqa: S608
-        con.execute(sql)
+        con.execute(sql + _where("ex_date", cutoff))
     else:
         con.register("_empty_actions", ACTION_SCHEMA.empty_table())
         con.execute("CREATE VIEW corporate_actions AS SELECT * FROM _empty_actions")
@@ -103,9 +126,7 @@ def connect(root: Path) -> duckdb.DuckDBPyConnection:
     return con
 
 
-def query(root: Path, sql: str, params: list[Any] | None = None) -> pa.Table:
-    """Run one read-only query against the lake views and return an Arrow table."""
-    con = connect(root)
+def _query(con: duckdb.DuckDBPyConnection, sql: str, params: list[Any] | None) -> pa.Table:
     try:
         return con.sql(sql, params=params or None).to_arrow_table()
     finally:

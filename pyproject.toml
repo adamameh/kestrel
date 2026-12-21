@@ -13,6 +13,7 @@ dependencies = [
     "kestrel-executor",
     "kestrel-research",
     "kestrel-backtester",
+    "kestrel-validation",
     "kestrel-ops",
     "kestrel-command-center",
 ]
@@ -44,6 +45,7 @@ kestrel-ingest = { workspace = true }
 kestrel-executor = { workspace = true }
 kestrel-research = { workspace = true }
 kestrel-backtester = { workspace = true }
+kestrel-validation = { workspace = true }
 kestrel-ops = { workspace = true }
 kestrel-command-center = { workspace = true }
 
@@ -61,7 +63,7 @@ select = [
 ignore = ["PLR2004"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101", "S105", "S106", "PLR2004"]  # tests use obviously fake secret-shaped values
+"tests/**" = ["S101", "S105", "S106", "S311", "PLR2004"]  # fake secrets; seeded PRNGs
 ".claude/hooks/**" = ["PLR0911"]  # guard clauses read best as early returns
 
 # ---------------------------------------------------------------- mypy
@@ -76,6 +78,7 @@ mypy_path = [
     "packages/kestrel_gcp/src",
     "packages/kestrel_alerts/src",
     "packages/kestrel_lake/src",
+    "packages/kestrel_validation/src",
     "services/ingest/src",
     "services/executor/src",
     "services/research/src",

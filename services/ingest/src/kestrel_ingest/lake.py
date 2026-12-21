@@ -32,7 +32,7 @@ import pyarrow.parquet as pq
 
 from kestrel_core.market_calendar import EXCHANGE_TZ, SessionSpec
 from kestrel_ingest.bars import BAR_SCHEMA
-from kestrel_lake.reader import read_sessions
+from kestrel_lake.ingest_access import read_sessions_ingest as read_sessions
 from kestrel_lake.schemas import ACTION_SCHEMA, SESSION_SCHEMA, LakeError
 
 __all__ = [

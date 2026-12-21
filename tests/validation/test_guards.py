@@ -1,0 +1,156 @@
+"""Static guards for Phase 4B (rule 12 separation, sealed holdout, one trial path).
+
+Names are collected alias-aware: an ``import x as y`` / ``from m import x as y``
+records both ``x`` and ``m.x``, so renaming on import does not hide a use. These
+guards catch accidents and sloppy code, not a determined in-process attacker;
+the IAM wall before Phase 5 is the real boundary (DECISIONS.md)."""
+
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+SRC_DIRS = sorted([*ROOT.glob("packages/*/src/*"), *ROOT.glob("services/*/src/*")])
+VALIDATION = ROOT / "packages/kestrel_validation/src/kestrel_validation"
+LAKE = ROOT / "packages/kestrel_lake/src/kestrel_lake"
+INGEST = ROOT / "services/ingest/src/kestrel_ingest"
+RESEARCH = ROOT / "services/research/src/kestrel_research"
+BACKTESTER = ROOT / "services/backtester/src/kestrel_backtester"
+PROMOTION = VALIDATION / "promotion.py"
+TRIALS = VALIDATION / "trials.py"
+
+
+def _files() -> list[Path]:
+    out = [p for d in SRC_DIRS if d.is_dir() for p in d.rglob("*.py")]
+    assert len(out) > 50
+    return out
+
+
+def _names(p: Path) -> tuple[set[str], set[str], set[str]]:
+    """(imported modules, fully qualified imported names, every identifier used,
+    including imported names and attribute names)."""
+    mods, names, used = set(), set(), set()
+    for node in ast.walk(ast.parse(p.read_text())):
+        if isinstance(node, ast.Import):
+            for a in node.names:
+                mods.add(a.name)
+                used.add(a.name.split(".")[-1])
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            mods.add(node.module)
+            for a in node.names:
+                names.add(f"{node.module}.{a.name}")
+                used.add(a.name)
+        elif isinstance(node, ast.Attribute):
+            used.add(node.attr)
+        elif isinstance(node, ast.Name):
+            used.add(node.id)
+    return mods, names, used
+
+
+def _imports(p: Path) -> set[str]:
+    """Every module a file imports, counting ``from m import x`` as m and m.x."""
+    mods, names, _ = _names(p)
+    return mods | names
+
+
+def _rel(p: Path) -> str:
+    return str(p.relative_to(ROOT))
+
+
+def _in(p: Path, *dirs: Path) -> bool:
+    return any(p.is_relative_to(d) for d in dirs)
+
+
+def test_only_promotion_issues_holdout_grants_or_records_holdout_reads() -> None:
+    for p in _files():
+        if p == LAKE / "holdout.py":
+            continue
+        imports, (_, _, used) = _imports(p), _names(p)
+        assert not {"_GRANT_KEY", "_ISSUED", "_Key"} & used, _rel(p)
+        if p == PROMOTION:
+            continue
+        assert "issue_grant" not in used, _rel(p)
+        assert "kestrel_validation.promotion" not in imports, _rel(p)
+        assert "open_holdout" not in used, _rel(p)
+        if p != TRIALS:
+            assert "record_holdout_read" not in used, _rel(p)
+        if not _in(p, LAKE):
+            assert "HoldoutGrant" not in used, f"{_rel(p)} may not touch grants"
+    _, names, used = _names(PROMOTION)
+    assert "kestrel_lake.holdout.issue_grant" in names
+    assert "record_holdout_read" in used
+
+
+def test_no_dynamic_lookup_in_research_backtester_or_validation() -> None:
+    """getattr/importlib could reach a guarded name by string."""
+    for d in (RESEARCH, BACKTESTER, VALIDATION):
+        for p in d.rglob("*.py"):
+            _, _, used = _names(p)
+            assert not {"getattr", "importlib", "__import__", "eval", "exec"} & used, _rel(p)
+
+
+def test_unsealed_lake_access_is_ingest_only() -> None:
+    for p in _files():
+        imports, (_, _, used) = _imports(p), _names(p)
+        if _in(p, LAKE):
+            continue
+        assert "kestrel_lake.query" not in imports, f"{_rel(p)}: use kestrel_lake.reader"
+        assert not {"_connect", "_sealed_connect", "_read_sessions", "_query"} & used, _rel(p)
+        if not _in(p, INGEST):
+            assert "kestrel_lake.ingest_access" not in imports, _rel(p)
+            assert not {m for m in imports if m.startswith("kestrel_ingest")}, _rel(p)
+
+
+def test_raw_parquet_and_sql_only_in_lake_and_ingest() -> None:
+    raw = {"duckdb", "pyarrow", "pandas", "polars", "sqlite3"}
+    for p in _files():
+        if _in(p, LAKE, INGEST):
+            continue
+        assert not {m for m in _imports(p) if m.split(".")[0] in raw}, _rel(p)
+        text = p.read_text()
+        assert "read_parquet" not in text, _rel(p)
+        assert "parquet_scan" not in text, _rel(p)
+
+
+def test_only_the_harness_runs_backtests() -> None:
+    harness = VALIDATION / "harness.py"
+    for p in _files():
+        if p in (harness, BACKTESTER / "engine.py"):
+            continue
+        _, _, used = _names(p)
+        assert "run_backtest" not in used, f"{_rel(p)} must go through run_trial"
+
+
+def test_only_governance_builds_registry_stores() -> None:
+    """Research cannot pick a registry: stores and the governance path stay in
+    trials.py; everyone else uses governance_registry()."""
+    banned = {"InMemoryLedgerStore", "JsonlLedgerStore", "GOVERNANCE_DIR", "JsonlAuditLog"}
+    for p in _files():
+        if p in (TRIALS, VALIDATION / "local_audit.py"):
+            continue
+        _, _, used = _names(p)
+        assert not banned & used, _rel(p)
+        if p != TRIALS:
+            assert "TrialRegistry(" not in p.read_text(), _rel(p)
+
+
+def test_validation_has_no_network_llm_or_broker() -> None:
+    banned = {"anthropic", "openai", "httpx", "httpx2", "requests", "urllib3", "aiohttp",
+              "socket", "alpaca", "google", "kestrel_executor", "kestrel_agents",
+              "kestrel_alerts", "kestrel_gcp", "smtplib", "subprocess"}  # fmt: skip
+    for p in VALIDATION.rglob("*.py"):
+        assert not {m for m in _imports(p) if m.split(".")[0] in banned}, _rel(p)
+
+
+def test_guard_name_collection_sees_aliases(tmp_path: Path) -> None:
+    src = tmp_path / "evil.py"
+    src.write_text(
+        "from kestrel_backtester.engine import run_backtest as rb\n"
+        "from kestrel_validation import promotion\n"
+        "import duckdb as d\n"
+    )
+    mods, names, used = _names(src)
+    assert "run_backtest" in used
+    assert "kestrel_validation.promotion" in names
+    assert "duckdb" in mods

@@ -158,16 +158,33 @@ uv run python -m kestrel_ingest sync-command --project kestrel-agent-518402   # 
   object versions are deleted 30 days after they stop being current (lifecycle rule).
 - Query: `from kestrel_ingest.query import query; query(Path("data/lake"), "SELECT ...")`.
 
-## Backtester (Phase 4A, local only)
+## Backtests as trials (Phase 4B, local only)
 
-Runs a strategy spec over the local lake (`data/lake`) at 1x/2x/3x costs. It uses no network, cloud or broker.
+Every backtest is a trial recorded in the append-only trial registry
+(`data/trials/ledger.jsonl`, audit mirror `data/trials/audit.jsonl`, gitignored).
+It uses no network, cloud or broker. Register the hypothesis family once, then run:
 
-    uv run python -m kestrel_backtester run --spec SPEC.json --risk RISK.json \
+    uv run python -m kestrel_validation register-family --id FAMILY \
+        --counterparty "who is on the other side" --why-persists "why the edge persists"
+    uv run python -m kestrel_validation run --spec SPEC.json --risk RISK.json \
         --start 2024-01-02 --end 2024-12-31 [--equity 100000] [--leverage 1]
 
-- It refuses to run (exit 2) until `config/backtest_costs.json` has `approved_by` and `approved_on`. The owner approves the cost numbers first.
-- Output goes to `data/backtests/<strategy>-<spec>-<costs>-<data>/stress_{1,2,3}x.json` (gitignored). Each file carries git SHA, spec, config and data hashes. Trades use the scorecard's PaperTrade format.
+- Exit 2: `config/backtest_costs.json` lacks `approved_by`/`approved_on` (owner approves costs).
+- Exit 3: refused. Either the spec's `family_id` is not registered, its hypothesis differs from the registered one, or the window reaches the sealed holdout.
+- Output goes to `data/backtests/<strategy>-<spec>-<costs>-<data>/stress_{1,2,3}x.json`, and each run appends one trial per cost level. The CLI prints the family and global trial counts.
 - Indicators warm up inside the date range, so the first sessions may produce no entries.
+
+### Sealed holdout
+- Every lake date on or after `holdout_start` in `config/governance/holdout.json` (2025-06-18, frozen) is sealed. Research readers raise or clip, and `run_trial` refuses bars dated there. Only the promotion job (4D) reads it, once per candidate, through `kestrel_validation.promotion.open_holdout`.
+- Reads are limited to one per family. A further read in the same family needs an owner-approved `holdout_extra_read` request naming the family and candidate. It is consumed once and logged, and each read also counts as a trial.
+- Never edit the boundary to "get more data". Changing it needs the owner's approval and a matching test change.
+- Ingest (download, quality reports) still sees the whole lake.
+
+### Trial registry integrity
+- Check: `TrialRegistry(...).verify(expected_head=...)`. Every read and append re-verifies the chain and fails closed on any edit, reorder or mid-chain deletion. Tail truncation is detectable only against a stored head hash.
+- Never hand-edit `ledger.jsonl`. If it fails to verify, stop research runs and tell the owner.
+- `ledger head differs from the audit-log anchor` means the ledger and `audit.jsonl` disagree: a truncated ledger, or an audit write that failed after a ledger write. Appends stay refused until the owner reconciles them.
+- The registry location is fixed (`data/trials/`); there is no flag to point runs elsewhere.
 
 ## GitHub repository
 Private repo `github.com/adamameh/kestrel` (created 2026-12-20), all branches

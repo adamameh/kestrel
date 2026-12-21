@@ -1,4 +1,4 @@
-"""kestrel_lake reader + the gated backtester CLI over a synthetic local lake."""
+"""kestrel_lake reader + the gated trial CLI (kestrel_validation) over a synthetic lake."""
 
 from __future__ import annotations
 
@@ -11,16 +11,24 @@ from typing import Any
 import pytest
 from tests.backtester.helpers import HYP, et
 
-from kestrel_backtester.cli import EXIT_UNAPPROVED, main
 from kestrel_core.adjust import ActionKind
 from kestrel_core.market_calendar import MarketCalendar, SessionSpec
 from kestrel_ingest.bars import rows_to_table
 from kestrel_ingest.lake import write_actions, write_partition, write_sessions
-from kestrel_lake.query import query
+from kestrel_ingest.query import query  # owner/ingest view of the whole lake
 from kestrel_lake.reader import calendar_source, load_actions, load_bars, read_sessions
 from kestrel_lake.schemas import LakeError
+from kestrel_validation import trials
+from kestrel_validation.cli import EXIT_REFUSED, EXIT_UNAPPROVED, main
 
 D = Decimal
+
+
+@pytest.fixture(autouse=True)
+def _governance_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(trials, "GOVERNANCE_DIR", tmp_path / "reg")
+
+
 DAYS = [date(2024, 3, 4), date(2024, 3, 5)]
 
 
@@ -52,10 +60,8 @@ def test_reader_loads_raw_bars_actions_and_calendar(tmp_path: Path) -> None:
     assert bars[0].ts == datetime(2024, 3, 4, 14, 30, tzinfo=UTC)
     assert bars[1].close == D("100.1")  # Decimal(repr(float)): no binary noise
     acts = load_actions(tmp_path, ["QQQ"])
-    assert [(a.kind, a.cash, a.ratio) for a in acts] == [
-        (ActionKind.DIVIDEND, D("0.55"), None),
-        (ActionKind.SPLIT, None, D(3)),
-    ]
+    # The 2030 split is in the sealed holdout (Phase 4B): research readers never see it.
+    assert [(a.kind, a.cash, a.ratio) for a in acts] == [(ActionKind.DIVIDEND, D("0.55"), None)]
     cal = MarketCalendar(calendar_source(tmp_path))
     assert cal.session_on(date(2024, 3, 4)) is not None
     assert read_sessions(tmp_path)[0].day == DAYS[0]
@@ -74,7 +80,8 @@ def test_calendar_gap_fails_safe(tmp_path: Path) -> None:
 
 def _files(tmp: Path, *, approved: bool) -> list[str]:
     spec = {
-        "strategy_id": "fixture-cli", "hypothesis": HYP, "universe": ["QQQ"], "bar_minutes": 5,
+        "strategy_id": "fixture-cli", "family_id": "fixture-family", "hypothesis": HYP,
+        "universe": ["QQQ"], "bar_minutes": 5,
         "direction": "long",
         "entry": {"all_of": [{"left": {"kind": "price"}, "op": "gt",
                               "right": {"kind": "rolling_high", "period": 3}}]},
@@ -93,7 +100,8 @@ def _files(tmp: Path, *, approved: bool) -> list[str]:
     }  # fmt: skip
     for name, body in (("spec", spec), ("risk", risk), ("costs", costs)):
         (tmp / f"{name}.json").write_text(json.dumps(body))
-    return ["run", "--spec", str(tmp / "spec.json"), "--risk", str(tmp / "risk.json"),
+    return ["run",
+            "--spec", str(tmp / "spec.json"), "--risk", str(tmp / "risk.json"),
             "--costs", str(tmp / "costs.json"), "--lake", str(tmp / "lake"),
             "--start", "2024-03-04", "--end", "2024-03-05", "--out", str(tmp / "out")]  # fmt: skip
 
@@ -114,9 +122,27 @@ def test_repo_cost_file_is_owner_approved_and_covers_the_universe() -> None:
     assert set(m.symbols) == {"QQQ", "XLE", "GLD", "TLT"}
 
 
+def _register() -> int:
+    return main(["register-family", "--id", "fixture-family",
+                 "--counterparty", HYP["counterparty"],
+                 "--why-persists", HYP["why_persists"]])  # fmt: skip
+
+
+def test_cli_refuses_unregistered_family(tmp_path: Path) -> None:
+    make_lake(tmp_path / "lake")
+    assert main(_files(tmp_path, approved=True)) == EXIT_REFUSED
+    assert not (tmp_path / "out").exists()
+
+
 def test_cli_runs_three_stress_levels_on_approved_costs(tmp_path: Path) -> None:
     make_lake(tmp_path / "lake")
+    assert _register() == 0
+    assert _register() == EXIT_REFUSED  # families are registered once
     assert main(_files(tmp_path, approved=True)) == 0
+    ledger = (tmp_path / "reg" / "ledger.jsonl").read_text().splitlines()
+    kinds = [json.loads(x)["kind"] for x in ledger]
+    assert kinds == ["family", "trial", "trial", "trial"]
+    assert [json.loads(x)["body"]["stress"] for x in ledger[1:]] == [1, 2, 3]
     outs = sorted((tmp_path / "out").rglob("stress_*x.json"))
     assert [p.name for p in outs] == ["stress_1x.json", "stress_2x.json", "stress_3x.json"]
     one = json.loads(outs[0].read_text())

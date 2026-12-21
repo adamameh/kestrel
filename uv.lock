@@ -15,6 +15,7 @@ members = [
     "kestrel-lake",
     "kestrel-ops",
     "kestrel-research",
+    "kestrel-validation",
     "kestrel-workspace",
 ]
 
@@ -826,6 +827,25 @@ dependencies = [
 requires-dist = [{ name = "kestrel-core", editable = "packages/kestrel_core" }]
 
 [[package]]
+name = "kestrel-validation"
+version = "0.0.0"
+source = { editable = "packages/kestrel_validation" }
+dependencies = [
+    { name = "kestrel-backtester" },
+    { name = "kestrel-core" },
+    { name = "kestrel-lake" },
+    { name = "pydantic" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "kestrel-backtester", editable = "services/backtester" },
+    { name = "kestrel-core", editable = "packages/kestrel_core" },
+    { name = "kestrel-lake", editable = "packages/kestrel_lake" },
+    { name = "pydantic", specifier = ">=2.7" },
+]
+
+[[package]]
 name = "kestrel-workspace"
 version = "0.0.0"
 source = { virtual = "." }
@@ -841,6 +861,7 @@ dependencies = [
     { name = "kestrel-lake" },
     { name = "kestrel-ops" },
     { name = "kestrel-research" },
+    { name = "kestrel-validation" },
 ]
 
 [package.dev-dependencies]
@@ -867,6 +888,7 @@ requires-dist = [
     { name = "kestrel-lake", editable = "packages/kestrel_lake" },
     { name = "kestrel-ops", editable = "services/ops" },
     { name = "kestrel-research", editable = "services/research" },
+    { name = "kestrel-validation", editable = "packages/kestrel_validation" },
 ]
 
 [package.metadata.requires-dev]

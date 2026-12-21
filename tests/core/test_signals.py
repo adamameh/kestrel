@@ -63,7 +63,7 @@ def drive(
 
 
 def random_walk(seed: int, days: Sequence[Any] = (DAY1, DAY2, DAY3)) -> list[Bar]:
-    rng = random.Random(seed)  # noqa: S311 - deterministic fixture data
+    rng = random.Random(seed)
     out: list[Bar] = []
     px = 100.0
     for d in days:
