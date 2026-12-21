@@ -54,7 +54,7 @@ One line per non-obvious decision. Newest last.
 
 ## Follow-ups (open; tagged with the phase that must fix them)
 
-- [Done, Phase 3C] Firestore KillSwitchStore, BudgetStore (transactional) and ApprovalStore exist (packages/kestrel_gcp). Agent run state is still in memory: [Phase 3C follow-up] persist it before runs span processes.
+- [Done, Phase 3C] Firestore KillSwitchStore, BudgetStore (transactional) and ApprovalStore exist (packages/kestrel_gcp). Agent run state is still in memory (see follow-up below).
 - [Done, Phase 3C] Forced-interleaving tests (fake before_commit barrier) for budget reserve/settle/release and approval consume (tests/gcp/test_firestore_stores.py).
 - [Done, Phase 3C] Audit sink: GCS, one create-only object per entry, 90-day retention (unlocked), head checkpoint in a governance-only bucket (kestrel_gcp/audit_gcs.py).
 - [Done, Phase 3C, owner runs] scripts/seed_kill_switches.py seeds explicit false flags (create-only); RUNBOOK updated.
@@ -88,5 +88,7 @@ One line per non-obvious decision. Newest last.
 - 2026-12-22 Phase 3C: Seeding is create-only and can never un-halt; resume needs --yes and an audit bucket; halt always writes the flag first.
 - 2026-12-22 Phase 3C: CI actions pinned by commit SHA to Node 24 releases: checkout v7.0.1, setup-uv v10.4.2, setup-terraform v4.0.1, gitleaks-action v3.0.0.
 - [Phase 3C, unverified] IAM Condition expression format for Firestore databases (`resource.name == "projects/P/databases/D"`) was not confirmed from Google docs (fetch blocked). Verify with Policy Troubleshooter or an impersonated write before relying on it.
-- [Phase 3C follow-up] Budget counters are writable by the orchestrator SA (same DB as its reservations); tampering is detectable from audit entries, not prevented.
 - [Phase 3C follow-up] FakeDocStore models optimistic transactions; real Firestore Native uses pessimistic locks. Both serialize; only the smoke test exercises the real one.
+- [Phase 3C follow-up] Impersonated test (owner runs, as kst-orchestrator): prove the orchestrator cannot write kestrel-control (kill switches, approval decisions) and cannot delete or overwrite audit objects; this also verifies the Firestore IAM Condition format.
+- [Phase 3C follow-up] Persist agent run state (messages, steps, pending approval, status) in kestrel-runtime so a run can be resumed from another process; keep the claim and consume in one transaction.
+- [Phase 3C follow-up] Make budget counters tamper-proof: today the orchestrator SA can rewrite them (same DB as its reservations); tampering is only detectable from audit entries. Options: move counters to a governance-owned store behind a reserve API, or reconcile counters against the audit log and alert on drift.
