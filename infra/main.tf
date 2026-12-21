@@ -27,6 +27,7 @@ locals {
     "svc-backtester"     = "Backtester / validation harness"
     "svc-ops"            = "Ops watchdog"
     "svc-command-center" = "Command Center UI. Must never hold trading keys."
+    "svc-alerts"         = "Alert delivery (Slack). Reads only the alerts webhook secret; no trading keys."
     "orchestrator"       = "Agent orchestrator"
     "team-research"      = "Research Team agents"
     "team-web"           = "Web/Dashboard Team agents"
@@ -40,11 +41,13 @@ locals {
   # Each secret maps to the ONE service account allowed to read it.
   #   alpaca-paper-*: paper TRADING keys -> executor only (sole order placer).
   #   alpaca-data-*:  separate paper account used for market data only -> ingest.
+  #   kestrel-slack-alerts-webhook: owner's Slack channel webhook -> svc-alerts only.
   secrets = {
-    "alpaca-paper-key-id"     = "svc-executor"
-    "alpaca-paper-secret-key" = "svc-executor"
-    "alpaca-data-key-id"      = "svc-ingest"
-    "alpaca-data-secret-key"  = "svc-ingest"
+    "alpaca-paper-key-id"          = "svc-executor"
+    "alpaca-paper-secret-key"      = "svc-executor"
+    "alpaca-data-key-id"           = "svc-ingest"
+    "alpaca-data-secret-key"       = "svc-ingest"
+    "kestrel-slack-alerts-webhook" = "svc-alerts"
   }
 }
 

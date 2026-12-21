@@ -5,6 +5,7 @@ requires-python = "==3.12.*"
 [manifest]
 members = [
     "kestrel-agents",
+    "kestrel-alerts",
     "kestrel-backtester",
     "kestrel-command-center",
     "kestrel-core",
@@ -658,6 +659,25 @@ dependencies = [
 requires-dist = [{ name = "kestrel-core", editable = "packages/kestrel_core" }]
 
 [[package]]
+name = "kestrel-alerts"
+version = "0.0.0"
+source = { editable = "packages/kestrel_alerts" }
+dependencies = [
+    { name = "google-cloud-secret-manager" },
+    { name = "httpx2" },
+    { name = "kestrel-core" },
+    { name = "pydantic" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "google-cloud-secret-manager", specifier = "==2.34.0" },
+    { name = "httpx2", specifier = "==2.18.1" },
+    { name = "kestrel-core", editable = "packages/kestrel_core" },
+    { name = "pydantic", specifier = ">=2.7" },
+]
+
+[[package]]
 name = "kestrel-backtester"
 version = "0.0.0"
 source = { editable = "services/backtester" }
@@ -779,6 +799,7 @@ version = "0.0.0"
 source = { virtual = "." }
 dependencies = [
     { name = "kestrel-agents" },
+    { name = "kestrel-alerts" },
     { name = "kestrel-backtester" },
     { name = "kestrel-command-center" },
     { name = "kestrel-core" },
@@ -803,6 +824,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "kestrel-agents", editable = "packages/kestrel_agents" },
+    { name = "kestrel-alerts", editable = "packages/kestrel_alerts" },
     { name = "kestrel-backtester", editable = "services/backtester" },
     { name = "kestrel-command-center", editable = "services/command_center" },
     { name = "kestrel-core", editable = "packages/kestrel_core" },

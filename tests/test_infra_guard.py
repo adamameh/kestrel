@@ -199,6 +199,7 @@ EXPECTED_SECRETS = {
     "alpaca-paper-secret-key": "svc-executor",
     "alpaca-data-key-id": "svc-ingest",
     "alpaca-data-secret-key": "svc-ingest",
+    "kestrel-slack-alerts-webhook": "svc-alerts",
 }
 
 EXPECTED_FIRESTORE_DBS = {"control": "kestrel-control", "runtime": "kestrel-runtime"}
@@ -253,6 +254,14 @@ def test_each_secret_has_exactly_the_expected_single_reader() -> None:
 def test_trading_keys_readable_only_by_executor() -> None:
     readers = {r for n, r in local("secrets").items() if n.startswith("alpaca-paper-")}
     assert readers == {"svc-executor"}
+
+
+def test_alerts_sa_reads_only_the_webhook_and_has_no_other_grant() -> None:
+    assert {n for n, r in local("secrets").items() if r == "svc-alerts"} == {
+        "kestrel-slack-alerts-webhook"
+    }
+    assert "svc-alerts" not in {v["sa"] for v in EXPECTED_FIRESTORE_ACCESS.values()}
+    assert "svc-alerts" not in {v["sa"] for v in EXPECTED_AUDIT_ACCESS.values()}
 
 
 def test_no_live_secret_names() -> None:

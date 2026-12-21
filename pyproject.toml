@@ -7,6 +7,7 @@ dependencies = [
     "kestrel-core",
     "kestrel-agents",
     "kestrel-gcp",
+    "kestrel-alerts",
     "kestrel-ingest",
     "kestrel-executor",
     "kestrel-research",
@@ -36,6 +37,7 @@ members = ["packages/*", "services/*"]
 kestrel-core = { workspace = true }
 kestrel-agents = { workspace = true }
 kestrel-gcp = { workspace = true }
+kestrel-alerts = { workspace = true }
 kestrel-ingest = { workspace = true }
 kestrel-executor = { workspace = true }
 kestrel-research = { workspace = true }
@@ -70,6 +72,7 @@ mypy_path = [
     "packages/kestrel_core/src",
     "packages/kestrel_agents/src",
     "packages/kestrel_gcp/src",
+    "packages/kestrel_alerts/src",
     "services/ingest/src",
     "services/executor/src",
     "services/research/src",
