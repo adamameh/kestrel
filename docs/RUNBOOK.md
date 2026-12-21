@@ -91,6 +91,13 @@ unset v
 ```
   To rotate: create a new webhook in Slack, add it as above, restart the alerts
   service, disable the old version, then delete the old webhook in Slack.
+- Send ONE test alert (fixture BUY labelled [TEST]) with your own ADC. Preview
+  first without `--yes` (nothing is read or sent); the URL is never printed:
+```sh
+KESTREL_MODE=paper KESTREL_GCP_PROJECT_ID=kestrel-agent-518402 \
+  uv run python -m scripts.send_test_alert --yes
+```
+  Output is only "test alert sent (HTTP 200)" or "NOT sent: <status/reason>".
 - Mute alerts: there is no deployed sender yet. Once deployed, disable the
   current secret version (`gcloud secrets versions disable <V> --secret=kestrel-slack-alerts-webhook`);
   the sender then fails to load and alerts go only to stderr/audit. Muting alerts

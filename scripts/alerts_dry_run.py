@@ -27,7 +27,7 @@ from kestrel_alerts.catalyst import CatalystChecker, DailyCallBudget, FixtureEar
 from kestrel_alerts.digest import render_digest
 from kestrel_alerts.formatting import render_text
 from kestrel_alerts.promotion import GateEvidence, PromotionThresholds, evaluate
-from kestrel_alerts.schema import ExecMode
+from kestrel_alerts.schema import ExecMode, TradeAlert
 from kestrel_alerts.scorecard import PaperTrade, compute_scorecard
 from kestrel_core.audit import InMemoryAuditLog
 from kestrel_core.clock import FakeClock
@@ -56,7 +56,8 @@ def _calendar() -> MarketCalendar:
     return MarketCalendar(StaticCalendarSource(d0, d0 + timedelta(3), specs), fetch_days=4)
 
 
-def render() -> str:
+def fixture_alerts() -> dict[str, TradeAlert]:
+    """The sample alerts, keyed buy / blocked / filled / exit. Fixture data only."""
     clock = FakeClock(NOW)
     audit = InMemoryAuditLog(clock)
     ks = KillSwitches(InMemoryKillSwitchStore({"global": False, "trading": False}), audit)
@@ -118,7 +119,11 @@ def render() -> str:
         clock=clock,
     )
     catalysts.close()
+    return {"buy": buy, "blocked": blocked, "filled": filled, "exit": exit_}
 
+
+def render() -> str:
+    alerts = fixture_alerts()
     t0 = datetime(2026, 12, 1, 15, 0, tzinfo=UTC)
     trades = [
         PaperTrade(trade_id=f"t{i}", strategy_id="fixture-orb", symbol="QQQ",
@@ -140,10 +145,10 @@ def render() -> str:
 
     out = ["=== DRY RUN: fixture data only. Nothing sent, no orders, no secrets. ===", ""]
     for title, a in [
-        ("BUY (ALERT_ONLY)", buy),
-        ("BLOCKED (risk bucket)", blocked),
-        ("PAPER_FILLED (format only; fixture gate record)", filled),
-        ("EXIT", exit_),
+        ("BUY (ALERT_ONLY)", alerts["buy"]),
+        ("BLOCKED (risk bucket)", alerts["blocked"]),
+        ("PAPER_FILLED (format only; fixture gate record)", alerts["filled"]),
+        ("EXIT", alerts["exit"]),
     ]:
         out += [f"--- {title} ---", *render_text(a), ""]
     out += ["--- EOD DIGEST ---", *digest]
