@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kestrel Command Center (DEMO)</title>
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">Kestrel <span class="muted">Command Center</span></div>
+    <span class="demo-badge demo-badge-lg">DEMO DATA</span>
+    <nav class="tabs" role="tablist">
+      <button class="tab active" role="tab" data-tab="overview" aria-selected="true">Overview</button>
+      <button class="tab" role="tab" data-tab="stocks" aria-selected="false">Stocks</button>
+      <button class="tab" role="tab" data-tab="agents" aria-selected="false">Agents</button>
+    </nav>
+  </header>
+
+  <main>
+    <section id="tab-overview" class="tab-panel">
+      <div class="kpis">
+        <div class="card kpi"><div class="card-head"><span>Equity</span><span class="demo-badge">DEMO DATA</span></div><div class="kpi-value" id="kpi-equity">n/a</div></div>
+        <div class="card kpi"><div class="card-head"><span>Today's P&amp;L</span><span class="demo-badge">DEMO DATA</span></div><div class="kpi-value" id="kpi-pnl">n/a</div></div>
+        <div class="card kpi"><div class="card-head"><span>Buying power</span><span class="demo-badge">DEMO DATA</span></div><div class="kpi-value" id="kpi-bp">n/a</div></div>
+        <div class="card kpi"><div class="card-head"><span>Open positions</span><span class="demo-badge">DEMO DATA</span></div><div class="kpi-value" id="kpi-pos">n/a</div></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><span>Equity curve</span><span class="demo-badge">DEMO DATA</span></div>
+        <canvas id="equity-chart" class="chart"></canvas>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-head"><span>Positions</span><span class="demo-badge">DEMO DATA</span></div>
+          <table><thead><tr><th>Symbol</th><th>Qty</th><th>Avg price</th><th>Unrealized P&amp;L</th><th>Stop</th></tr></thead>
+            <tbody id="positions-body"></tbody></table>
+        </div>
+        <div class="card">
+          <div class="card-head"><span>Orders</span><span class="demo-badge">DEMO DATA</span></div>
+          <table><thead><tr><th>Time (UTC)</th><th>Symbol</th><th>Side</th><th>Qty</th><th>Status</th></tr></thead>
+            <tbody id="orders-body"></tbody></table>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-stocks" class="tab-panel" hidden>
+      <div class="card"><div class="card-head"><span>Stocks</span><span class="demo-badge">DEMO DATA</span></div><p class="muted">Not built yet.</p></div>
+    </section>
+    <section id="tab-agents" class="tab-panel" hidden>
+      <div class="card"><div class="card-head"><span>Agents</span><span class="demo-badge">DEMO DATA</span></div><p class="muted">Not built yet.</p></div>
+    </section>
+  </main>
+  <p id="status" class="status muted"></p>
+</body>
+</html>

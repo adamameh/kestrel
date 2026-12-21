@@ -1,0 +1,35 @@
+:root {
+  --bg: #0e1116; --panel: #161b22; --border: #262c36; --text: #e6edf3;
+  --muted: #8b949e; --accent: #4f9dff; --up: #3fb950; --down: #f85149; --demo: #d29922;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text);
+  font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+.muted { color: var(--muted); }
+.topbar { display: flex; align-items: center; gap: 16px; padding: 12px 20px;
+  border-bottom: 1px solid var(--border); background: var(--panel); }
+.brand { font-weight: 600; font-size: 16px; }
+.tabs { margin-left: auto; display: flex; gap: 4px; }
+.tab { background: none; border: 1px solid transparent; color: var(--muted); padding: 6px 14px;
+  border-radius: 6px; cursor: pointer; font: inherit; }
+.tab:hover { color: var(--text); }
+.tab.active { color: var(--text); border-color: var(--border); background: var(--bg); }
+.demo-badge { font-size: 10px; font-weight: 700; letter-spacing: .06em; color: var(--demo);
+  border: 1px solid var(--demo); border-radius: 4px; padding: 1px 6px; white-space: nowrap; }
+.demo-badge-lg { font-size: 12px; padding: 3px 8px; }
+main { padding: 20px; display: grid; gap: 16px; max-width: 1400px; margin: 0 auto; }
+.tab-panel { display: grid; gap: 16px; }
+.tab-panel[hidden] { display: none; }
+.card { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 14px 16px; }
+.card-head { display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  color: var(--muted); margin-bottom: 8px; }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; }
+.kpi-value { font-size: 26px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.up { color: var(--up); } .down { color: var(--down); }
+.chart { width: 100%; height: 280px; display: block; }
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+th { color: var(--muted); font-weight: 500; }
+td.empty { color: var(--muted); text-align: center; padding: 18px; }
+.status { padding: 0 20px 16px; font-size: 12px; }

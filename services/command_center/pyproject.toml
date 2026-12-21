@@ -3,7 +3,11 @@ name = "kestrel-command-center"
 version = "0.0.0"
 description = "Kestrel command_center service. Intentionally empty in Phase 0."
 requires-python = ">=3.12,<3.13"
-dependencies = ["kestrel-core"]
+dependencies = [
+    "fastapi>=0.115",
+    "kestrel-core",
+    "uvicorn[standard]>=0.30",
+]
 
 [build-system]
 requires = ["hatchling"]
