@@ -83,8 +83,21 @@ uv run python -m kestrel_ingest sync-command --project kestrel-agent-518402   # 
 - Query: `from kestrel_ingest.query import query; query(Path("data/lake"), "SELECT ...")`.
 
 ## GitHub repository
-Intended repo: `kestrel`, **private**. It does not exist yet. The owner creates
-it and pushes; agents do not create repos or push.
+Private repo `github.com/adamameh/kestrel` (created 2026-12-20), all branches
+pushed; default branch `main`. Only the owner pushes; agents never push or
+change repo settings.
+
+Push (owner, signed in with GitHub CLI: `gh auth login` via browser, then
+`gh auth setup-git`; no tokens pasted):
+```sh
+git push origin <branch>        # one branch, e.g. phase-3-data
+git push origin --all           # every local branch
+```
+- CI (`.github/workflows/ci.yml`: ruff, mypy, pytest, gitleaks over full history,
+  terraform fmt/validate) runs on pushes to `main` and on pull requests. Pushing
+  a phase branch alone does not run CI; open a PR to `main` to get it.
+- `main` is updated by fast-forward from the finished phase branch
+  (`git checkout main && git merge --ff-only phase-3-data`), then pushed.
 
 ## Roll back
 - Code: revert the commit on main; CI must pass before any deploy (deploys need owner approval).
