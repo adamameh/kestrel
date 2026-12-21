@@ -59,6 +59,11 @@ under `entries/`, 90-day retention (NOT locked; lock decision before Phase 11).
 - Kill switches seeded (`seed_kill_switches.py --apply`): global, research, web,
   trading, opportunities, each `halted=false`.
 - `scripts/smoke_stores.py`: ALL OK.
+- Policy Troubleshooter API enabled (Terraform). IAM checks for kst-orchestrator:
+  audit-log `storage.objects.delete` = NOT_GRANTED. Firestore database checks are
+  not supported by the troubleshooter (INVALID_RESOURCE_NAME); static IAM review
+  shows only the two database-conditioned grants. A real impersonated write test
+  is still OPEN (docs/DECISIONS.md).
 
 ## Smoke test of the stores (owner, after apply)
 `uv run python scripts/smoke_stores.py` (env as above). Touches only `smoke-*`
