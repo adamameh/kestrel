@@ -21,10 +21,10 @@
   <main>
     <section id="tab-overview" class="tab-panel">
       <div class="kpis">
-        <div class="card kpi"><div class="card-head"><span>Equity</span><span class="demo-badge">DEMO DATA</span></div><div class="kpi-value" id="kpi-equity">n/a</div></div>
-        <div class="card kpi"><div class="card-head"><span>Today's P&amp;L</span><span class="demo-badge">DEMO DATA</span></div><div class="kpi-value" id="kpi-pnl">n/a</div></div>
-        <div class="card kpi"><div class="card-head"><span>Buying power</span><span class="demo-badge">DEMO DATA</span></div><div class="kpi-value" id="kpi-bp">n/a</div></div>
-        <div class="card kpi"><div class="card-head"><span>Open positions</span><span class="demo-badge">DEMO DATA</span></div><div class="kpi-value" id="kpi-pos">n/a</div></div>
+        <div class="card kpi"><div class="card-head"><span>Equity</span><span class="demo-badge">DEMO DATA</span></div><div class="kpi-value" id="kpi-equity">n/a</div><div class="kpi-note muted" id="kpi-equity-note"></div></div>
+        <div class="card kpi"><div class="card-head"><span>Today's P&amp;L</span><span class="demo-badge">DEMO DATA</span></div><div class="kpi-value" id="kpi-pnl">n/a</div><div class="kpi-note muted" id="kpi-pnl-note"></div></div>
+        <div class="card kpi"><div class="card-head"><span>Buying power</span><span class="demo-badge">DEMO DATA</span></div><div class="kpi-value" id="kpi-bp">n/a</div><div class="kpi-note muted" id="kpi-bp-note"></div></div>
+        <div class="card kpi"><div class="card-head"><span>Open positions</span><span class="demo-badge">DEMO DATA</span></div><div class="kpi-value" id="kpi-pos">n/a</div><div class="kpi-note muted" id="kpi-pos-note"></div></div>
       </div>
 
       <div class="card">
@@ -47,10 +47,42 @@
     </section>
 
     <section id="tab-stocks" class="tab-panel" hidden>
-      <div class="card"><div class="card-head"><span>Stocks</span><span class="demo-badge">DEMO DATA</span></div><p class="muted">Not built yet.</p></div>
+      <div class="sample-banner" id="sample-banner">SAMPLE CANDLES, NOT MARKET DATA</div>
+      <div class="card">
+        <div class="card-head"><span>Price chart</span><span class="demo-badge">DEMO DATA</span></div>
+        <div class="controls">
+          <label class="muted" for="symbol-select">Symbol</label>
+          <select id="symbol-select">
+            <option>QQQ</option><option>SPY</option><option>IWM</option><option>NVDA</option>
+          </select>
+          <div class="seg" id="timeframe-buttons">
+            <button class="seg-btn" data-tf="5m">5m</button>
+            <button class="seg-btn" data-tf="15m">15m</button>
+            <button class="seg-btn" data-tf="1h">1h</button>
+            <button class="seg-btn active" data-tf="1D">1D</button>
+          </div>
+        </div>
+        <canvas id="candle-chart" class="chart chart-tall"></canvas>
+        <p class="muted small">Generated sample candles; every symbol starts at 100.00. No data pipeline exists until Phase 3.</p>
+      </div>
     </section>
     <section id="tab-agents" class="tab-panel" hidden>
-      <div class="card"><div class="card-head"><span>Agents</span><span class="demo-badge">DEMO DATA</span></div><p class="muted">Not built yet.</p></div>
+      <div class="card killswitch">
+        <div class="card-head"><span>Global kill switch</span><span class="demo-badge">DEMO DATA</span></div>
+        <div class="kpi-value" id="killswitch-value">n/a</div>
+      </div>
+      <div class="teams" id="teams"></div>
+      <template id="team-card">
+        <div class="card team">
+          <div class="card-head"><span class="team-name"></span><span class="demo-badge">DEMO DATA</span></div>
+          <dl class="team-fields">
+            <dt>Status</dt><dd class="team-status"></dd>
+            <dt>Phase</dt><dd class="team-phase"></dd>
+            <dt>Budget used</dt><dd class="team-budget"></dd>
+            <dt>Last action</dt><dd class="team-last"></dd>
+          </dl>
+        </div>
+      </template>
     </section>
   </main>
   <p id="status" class="status muted"></p>

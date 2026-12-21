@@ -10,25 +10,40 @@ from fastapi.testclient import TestClient
 
 from kestrel_command_center import __main__ as launcher
 from kestrel_command_center.app import STATIC_DIR, app
-from kestrel_command_center.demo_data import DEMO_LABEL, demo_equity_curve, demo_overview
+from kestrel_command_center.demo_data import (
+    ASSUMED_NOTE,
+    DEMO_LABEL,
+    SAMPLE_BANNER,
+    SAMPLE_SYMBOLS,
+    SAMPLE_TIMEFRAMES,
+    demo_agents,
+    demo_overview,
+    sample_candles,
+)
 
 client = TestClient(app)
 
 
-def test_demo_data_is_deterministic_and_labelled() -> None:
-    assert demo_equity_curve() == demo_equity_curve()
+def test_overview_is_labelled_demo_and_pre_launch() -> None:
     ov = demo_overview()
     assert ov["demo"] is True
     assert ov["label"] == DEMO_LABEL == "DEMO DATA"
+    assert ov["state"] == "pre-launch"
 
 
-def test_kpis_consistent_with_curve_and_tables() -> None:
+def test_overview_shows_assumptions_not_activity() -> None:
+    k = demo_overview()["kpis"]
+    assert k["equity"] == {"value": 100_000.0, "note": ASSUMED_NOTE}
+    assert k["buying_power"] == {"value": 200_000.0, "note": ASSUMED_NOTE}
+    assert "not connected" in ASSUMED_NOTE
+    assert k["todays_pnl"]["value"] == 0.0
+    assert k["open_positions"]["value"] == 0
+
+
+def test_overview_has_no_history_positions_or_orders() -> None:
     ov = demo_overview()
-    curve = ov["equity_curve"]
-    k = ov["kpis"]
-    assert k["equity"] == curve[-1]["equity"]
-    assert k["todays_pnl"] == round(curve[-1]["equity"] - curve[-2]["equity"], 2)
-    assert k["open_positions"] == len(ov["positions"]) == 0
+    assert ov["equity_curve"] == []
+    assert ov["positions"] == []
     assert ov["orders"] == []
 
 
@@ -90,3 +105,63 @@ def test_no_trade_or_spend_controls() -> None:
     html = _static_text()["index.html"].lower()
     for word in ("buy", "sell", "submit", "order now", "<form", "<input"):
         assert word not in html.replace("buying power", ""), word
+
+
+@pytest.mark.parametrize("symbol", SAMPLE_SYMBOLS)
+@pytest.mark.parametrize("timeframe", list(SAMPLE_TIMEFRAMES))
+def test_sample_candles_valid_and_labelled(symbol: str, timeframe: str) -> None:
+    data = sample_candles(symbol, timeframe)
+    assert data["demo"] is True
+    assert data["sample"] is True
+    assert data["banner"] == SAMPLE_BANNER == "SAMPLE CANDLES, NOT MARKET DATA"
+    candles = data["candles"]
+    assert len(candles) == 120
+    assert candles[0]["o"] == 100.0  # every symbol starts at 100, unlike any real price
+    for c in candles:
+        assert c["l"] <= min(c["o"], c["c"]) <= max(c["o"], c["c"]) <= c["h"]
+        assert c["l"] > 0
+        assert c["t"].endswith("Z")
+
+
+def test_sample_candles_deterministic() -> None:
+    assert sample_candles("SPY", "1h") == sample_candles("SPY", "1h")
+    assert sample_candles("SPY", "1h") != sample_candles("QQQ", "1h")
+
+
+def test_sample_candles_reject_unknown_inputs() -> None:
+    with pytest.raises(ValueError, match="symbol"):
+        sample_candles("AAPL", "1D")
+    with pytest.raises(ValueError, match="timeframe"):
+        sample_candles("SPY", "1w")
+
+
+def test_candles_endpoint() -> None:
+    r = client.get("/api/demo/candles", params={"symbol": "NVDA", "timeframe": "15m"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["sample"] is True
+    assert (body["symbol"], body["timeframe"]) == ("NVDA", "15m")
+    assert client.get("/api/demo/candles", params={"symbol": "TSLA"}).status_code == 422
+    assert client.get("/api/demo/candles", params={"timeframe": "1y"}).status_code == 422
+
+
+def test_stocks_tab_shows_sample_banner() -> None:
+    assert SAMPLE_BANNER in _static_text()["index.html"]
+
+
+def test_agents_are_honestly_not_built() -> None:
+    data = demo_agents()
+    assert data["demo"] is True
+    assert data["kill_switch"] == {"global": None, "note": "n/a (built in Phase 1)"}
+    phases = {t["name"]: t["phase"] for t in data["teams"]}
+    assert phases == {"Research": 5, "Web/Dashboard": 6, "Trading": 8, "Opportunities": 10}
+    for t in data["teams"]:
+        assert t["status"] == "Not built yet"
+        assert t["budget_used"] is None
+        assert t["last_action"] == "none"
+
+
+def test_agents_endpoint() -> None:
+    r = client.get("/api/demo/agents")
+    assert r.status_code == 200
+    assert len(r.json()["teams"]) == 4
