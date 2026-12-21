@@ -6,6 +6,7 @@ a fixed order and the FIRST failing rule is the one reported on a BLOCKED alert:
 
 1. kill switch (global or trading team; unreadable counts as set)
 2. market session (calendar says closed, or the calendar cannot answer)
+   (no calendar given also blocks)
 3. stale signal (older than ``max_signal_age``)
 4. sizing (kestrel_core.sizing.size_position; invalid input or 0 shares)
 5. risk buckets (kestrel_core.risk.RiskBook.check; REJECT blocks, SHRINK reduces)
@@ -60,6 +61,7 @@ __all__ = [
     "build_exit_alert",
     "resolve_exec_mode",
     "with_fill",
+    "with_submitted",
 ]
 
 TRADING_TEAM: Final = "trading"
@@ -211,13 +213,14 @@ def build_entry_alert(  # noqa: PLR0911, PLR0913 - one return per rule, in order
 
     if kill_switches.is_halted(TRADING_TEAM):
         return blocked(BlockedRule.KILL_SWITCH, "global or trading kill switch set or unreadable")
-    if calendar is not None:
-        try:
-            is_open = calendar.is_open(now)
-        except Exception:  # noqa: BLE001 - calendar gap or error is ambiguity: block
-            return blocked(BlockedRule.MARKET_CLOSED, "calendar could not confirm an open session")
-        if not is_open:
-            return blocked(BlockedRule.MARKET_CLOSED, "market session closed")
+    if calendar is None:  # no calendar is ambiguity: block (hard rule 8)
+        return blocked(BlockedRule.MARKET_CLOSED, "no calendar: cannot confirm an open session")
+    try:
+        is_open = calendar.is_open(now)
+    except Exception:  # noqa: BLE001 - calendar gap or error is ambiguity: block
+        return blocked(BlockedRule.MARKET_CLOSED, "calendar could not confirm an open session")
+    if not is_open:
+        return blocked(BlockedRule.MARKET_CLOSED, "market session closed")
     if now - sig.signal_ts > policy.max_signal_age:
         return blocked(
             BlockedRule.STALE_SIGNAL,
@@ -267,7 +270,7 @@ def build_entry_alert(  # noqa: PLR0911, PLR0913 - one return per rule, in order
         FillStatus(state=FillState.NOT_SUBMITTED)
         if mode is ExecMode.ALERT_ONLY
         else FillStatus(
-            state=FillState.PAPER_SUBMITTED,
+            state=FillState.PAPER_PENDING,
             side=OrderSide.BUY if action is AlertAction.BUY else OrderSide.SELL,
             signal_price=sig.entry_price,
         )
@@ -304,7 +307,7 @@ def build_exit_alert(
     fill = (
         FillStatus(state=FillState.NOT_SUBMITTED)
         if mode is ExecMode.ALERT_ONLY
-        else FillStatus(state=FillState.PAPER_SUBMITTED, side=side, signal_price=sig.signal_price)
+        else FillStatus(state=FillState.PAPER_PENDING, side=side, signal_price=sig.signal_price)
     )
     return TradeAlert(
         alert_id=_alert_id(sig.strategy_id, sig.symbol, sig.signal_ts, AlertAction.EXIT),
@@ -326,17 +329,30 @@ def build_exit_alert(
     )
 
 
+def _follow_up(alert: TradeAlert, fill: FillStatus, suffix: str, clock: Clock) -> TradeAlert:
+    data = alert.model_dump()
+    data["fill"] = fill
+    data["ts"] = clock.now()
+    data["alert_id"] = f"{alert.alert_id}:{suffix}"  # validated <= 128; never truncated
+    return TradeAlert.model_validate(data)
+
+
+def with_submitted(alert: TradeAlert, *, clock: Clock) -> TradeAlert:
+    """Follow-up once the executor acknowledges the paper order (Phase 8 calls this)."""
+    if alert.fill.state is not FillState.PAPER_PENDING:
+        raise ValueError("only a PAPER_PENDING alert can become PAPER_SUBMITTED")
+    fill = alert.fill.model_copy(update={"state": FillState.PAPER_SUBMITTED})
+    return _follow_up(alert, fill, "submitted", clock)
+
+
 def with_fill(alert: TradeAlert, fill_price: Decimal, *, clock: Clock) -> TradeAlert:
-    """Follow-up alert once a PAPER_SUBMITTED order fills (executor reports, Phase 8)."""
+    """Follow-up once a PAPER_SUBMITTED order fills (executor reports, Phase 8)."""
     if alert.fill.state is not FillState.PAPER_SUBMITTED:
         raise ValueError("only a PAPER_SUBMITTED alert can become PAPER_FILLED")
-    data = alert.model_dump()
-    data["fill"] = FillStatus(
+    fill = FillStatus(
         state=FillState.PAPER_FILLED,
         side=alert.fill.side,
         signal_price=alert.fill.signal_price,
         fill_price=require_decimal("fill_price", fill_price),
     )
-    data["ts"] = clock.now()
-    data["alert_id"] = f"{alert.alert_id}:filled"[:128]
-    return TradeAlert.model_validate(data)
+    return _follow_up(alert, fill, "filled", clock)

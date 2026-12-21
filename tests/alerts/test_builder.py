@@ -19,6 +19,7 @@ from kestrel_alerts.builder import (
     build_exit_alert,
     resolve_exec_mode,
     with_fill,
+    with_submitted,
 )
 from kestrel_alerts.schema import AlertAction, BlockedRule, ExecMode, FillState, TradeAlert
 from kestrel_core.audit import InMemoryAuditLog
@@ -157,6 +158,12 @@ def test_calendar_error_blocks(build: Build) -> None:
     assert _rule(a) is BlockedRule.MARKET_CLOSED
 
 
+def test_no_calendar_blocks(build: Build) -> None:
+    a = build(calendar=None)
+    assert _rule(a) is BlockedRule.MARKET_CLOSED
+    assert "no calendar" in (a.fill.blocked_detail or "")
+
+
 def test_stale_signal_blocks(build: Build, clock: FakeClock) -> None:
     clock.advance(timedelta(minutes=5))
     a = build()
@@ -241,10 +248,21 @@ def test_paper_auto_granted_after_harness_pass_then_fill(build: Build, clock: Fa
         gates=Gates(GateRecord(strategy_id="fixture-orb", harness_passed=True)),
     )
     assert a.exec_mode is ExecMode.PAPER_AUTO
-    assert a.fill.state is FillState.PAPER_SUBMITTED
-    filled = with_fill(a, Decimal("520.26"), clock=clock)
+    assert a.fill.state is FillState.PAPER_PENDING  # no order exists until executor acks
+    with pytest.raises(ValueError, match="PAPER_SUBMITTED"):
+        with_fill(a, Decimal("520.26"), clock=clock)
+    sub = with_submitted(a, clock=clock)
+    assert sub.fill.state is FillState.PAPER_SUBMITTED
+    assert sub.alert_id == a.alert_id + ":submitted"
+    filled = with_fill(sub, Decimal("520.26"), clock=clock)
+    assert filled.alert_id == a.alert_id + ":submitted:filled"
     assert filled.fill.state is FillState.PAPER_FILLED
     assert filled.fill.slippage_bps == Decimal("5.00")
+
+
+def test_with_submitted_refuses_alert_only(build: Build, clock: FakeClock) -> None:
+    with pytest.raises(ValueError, match="PAPER_PENDING"):
+        with_submitted(build(), clock=clock)
 
 
 def test_with_fill_refuses_alert_only(build: Build, clock: FakeClock) -> None:

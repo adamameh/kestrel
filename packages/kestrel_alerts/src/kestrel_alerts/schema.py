@@ -67,6 +67,7 @@ class ExecMode(StrEnum):
 
 class FillState(StrEnum):
     NOT_SUBMITTED = "NOT_SUBMITTED"  # ALERT_ONLY: no order exists
+    PAPER_PENDING = "PAPER_PENDING"  # PAPER_AUTO granted; no executor ack yet (no order yet)
     PAPER_SUBMITTED = "PAPER_SUBMITTED"
     PAPER_FILLED = "PAPER_FILLED"
     BLOCKED = "BLOCKED"
@@ -247,6 +248,7 @@ class TradeAlert(BaseModel):
         if (a is AlertAction.BLOCKED) != (self.fill.state is FillState.BLOCKED):
             raise ValueError("BLOCKED action and BLOCKED fill state go together")
         if self.exec_mode is ExecMode.ALERT_ONLY and self.fill.state in (
+            FillState.PAPER_PENDING,
             FillState.PAPER_SUBMITTED,
             FillState.PAPER_FILLED,
         ):

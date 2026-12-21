@@ -727,11 +727,17 @@ name = "kestrel-executor"
 version = "0.0.0"
 source = { editable = "services/executor" }
 dependencies = [
+    { name = "httpx2" },
     { name = "kestrel-core" },
+    { name = "pydantic" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "kestrel-core", editable = "packages/kestrel_core" }]
+requires-dist = [
+    { name = "httpx2", specifier = "==2.18.1" },
+    { name = "kestrel-core", editable = "packages/kestrel_core" },
+    { name = "pydantic", specifier = ">=2.7" },
+]
 
 [[package]]
 name = "kestrel-gcp"

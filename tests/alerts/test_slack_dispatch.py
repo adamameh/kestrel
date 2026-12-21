@@ -203,7 +203,7 @@ def test_drops_are_audited_by_worker_and_written_to_stderr() -> None:
         d.submit(_item(f"k{i}"))
     gate.set()
     d.close()
-    assert "alert dropped: queue full" in err.getvalue()
+    assert "alert(s) dropped: queue full" in err.getvalue()
     drops = [e for e in audit.entries() if e.action == "alert.dropped"]
     assert sum(int(str(e.inputs["count"])) for e in drops) == d.dropped
 
@@ -268,3 +268,17 @@ def test_webhook_url_never_logged_or_audited(caplog: pytest.LogCaptureFixture) -
     )
     assert SECRET_PART not in blob
     assert "slack returned HTTP 500" in blob
+
+
+def test_unknown_sink_error_text_not_recorded() -> None:
+    class LeakySink:
+        def send(self, payload: Mapping[str, Any]) -> None:  # noqa: ARG002
+            raise RuntimeError(f"failed posting to {FAKE_URL}")
+
+    err, audit = io.StringIO(), _audit()
+    d = AlertDispatcher(LeakySink(), audit, stderr=err, sleep=lambda _s: None)
+    d.submit(_item())
+    d.close()
+    blob = err.getvalue() + json.dumps([e.model_dump(mode="json") for e in audit.entries()])
+    assert SECRET_PART not in blob
+    assert "RuntimeError" in blob

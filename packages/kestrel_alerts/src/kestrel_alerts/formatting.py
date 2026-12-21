@@ -75,6 +75,8 @@ def _fill(a: TradeAlert) -> str:
         )
     if f.state is FillState.PAPER_SUBMITTED:
         return "PAPER_SUBMITTED"
+    if f.state is FillState.PAPER_PENDING:
+        return "PAPER_PENDING (eligible for a paper order; not submitted yet)"
     return "NOT_SUBMITTED (alert only, no order)"
 
 

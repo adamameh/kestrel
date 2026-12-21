@@ -1,9 +1,13 @@
 [project]
 name = "kestrel-executor"
 version = "0.0.0"
-description = "Kestrel executor service. Intentionally empty in Phase 0."
+description = "Kestrel executor service. Read-only paper broker adapter until Phase 8."
 requires-python = ">=3.12,<3.13"
-dependencies = ["kestrel-core"]
+dependencies = [
+    "httpx2==2.18.1",
+    "kestrel-core",
+    "pydantic>=2.7",
+]
 
 [build-system]
 requires = ["hatchling"]

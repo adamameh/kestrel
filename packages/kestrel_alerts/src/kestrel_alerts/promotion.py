@@ -9,6 +9,9 @@ the forward paper scorecard, and checks:
 3. trades >= ``min_trades``
 4. net-of-cost expectancy > 0
 5. max drawdown % <= ``max_drawdown_pct``
+6. the scorecard holds only trades from the shadow period (first trade >= start)
+
+``as_of`` must be the exchange date (``MarketCalendar.exchange_date(clock.now())``).
 
 Thresholds have NO defaults (owner, 2026-12-21). Any unset threshold, missing
 evidence or undefined metric fails its check, so the result is "not eligible" until
@@ -100,6 +103,14 @@ def evaluate(  # noqa: PLR0912 - one branch per gate check, kept flat for review
             days >= thresholds.min_shadow_days,
             f"{days} of {thresholds.min_shadow_days} days",
         )
+
+    # Only forward paper trades from the shadow period count toward the gates.
+    if evidence is None or evidence.shadow_start is None:
+        add("shadow_trades_only", False, "shadow period not started")
+    elif card.first_trade is not None and card.first_trade.date() < evidence.shadow_start:
+        add("shadow_trades_only", False, "scorecard includes trades before shadow start")
+    else:
+        add("shadow_trades_only", True, "all trades inside shadow period")
 
     if thresholds.min_trades is None:
         add("min_trades", False, "threshold not set")

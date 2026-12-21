@@ -213,6 +213,14 @@ def test_negative_expectancy_and_drawdown_limit_fail() -> None:
     assert {c.name for c in e.failing} == {"expectancy", "max_drawdown"}
 
 
+def test_trades_before_shadow_start_not_eligible() -> None:
+    late = OK_E.model_copy(update={"shadow_start": date(2026, 12, 3)})  # TRADES start Dec 2
+    e = evaluate(
+        CARD, late, OK_T.model_copy(update={"min_shadow_days": 60}), as_of=date(2027, 3, 1)
+    )
+    assert [c.name for c in e.failing] == ["shadow_trades_only"]
+
+
 def test_threshold_bounds() -> None:
     with pytest.raises(ValidationError):
         PromotionThresholds(min_shadow_days=30)

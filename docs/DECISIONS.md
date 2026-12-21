@@ -52,6 +52,21 @@ One line per non-obvious decision. Newest last.
 - 2026-12-20 Phase 3B: Since Dec 2026 the SIP carries overnight-session trades (seen Sunday 21:00-23:59 ET). Bars are kept only inside Alpaca calendar sessions, so overnight and weekend prints never enter the lake.
 - 2026-12-20 Phase 3B: Research-lake bucket lifecycle: delete noncurrent object versions 30 days after they become noncurrent; live objects are never aged out.
 
+- 2026-12-21 Phase 4-ALERTS: Built before the Phase 4 harness, against fixture signals only (owner). New package kestrel_alerts; no LLM, no order path (static tests).
+- 2026-12-21 Phase 4-ALERTS: PAPER_AUTO/ALERT_ONLY is a per-strategy execution mode, separate from KESTREL_MODE (still paper only). PAPER_AUTO needs a governance gate record with harness_passed=true; anything else (missing, unreadable, other strategy) falls back to ALERT_ONLY. ALERT_ONLY alerts carry fill state NOT_SUBMITTED (added; the request listed only PAPER_SUBMITTED/PAPER_FILLED/BLOCKED).
+- 2026-12-21 Phase 4-ALERTS: The alert builder only reads RiskBook (check), never reserves risk; BLOCKED reports the first failing rule in fixed order: kill switch, calendar, stale signal, sizing, risk buckets. Exits are never blocked.
+- 2026-12-21 Phase 4-ALERTS: httpx2 logs full request URLs at INFO, which would leak the Slack webhook (found by test). The client only sees a placeholder path; a wrapping transport builds the real request at send time.
+- 2026-12-21 Phase 4-ALERTS: Slack payload is plain `text` (no Block Kit); all dynamic text has & < > escaped, control chars/newlines flattened and @ neutralised. Whether Slack auto-links bare URLs in webhook text was not verified.
+- 2026-12-21 Phase 4-ALERTS: One Slack channel for alerts and digest; owner's own channel needs no approval queue (owner). Webhook secret kestrel-slack-alerts-webhook, readable only by new SA svc-alerts, which has no other grant.
+- 2026-12-21 Phase 4-ALERTS: Alert dispatcher drops (counts, stderr) when its bounded queue is full instead of blocking; drop counts are audited by the worker, so callers never wait on audit I/O. Dedupe by deterministic alert id, in memory only (a restart can resend).
+- 2026-12-21 Phase 4-ALERTS: Earnings window is 48 wall-clock hours ahead of now (not trading hours). Fixture provider only; no headline flags (owner). Catalyst call cap is per exchange date, in memory.
+- 2026-12-21 Phase 4-ALERTS: Scorecard P&L uses fills net of fees (slippage included); win = net P&L > 0; profit factor n/a without losses; drawdown on closed-trade equity in exit-time order (intratrade drawdown not measured).
+- 2026-12-21 Phase 4-ALERTS: Promotion thresholds have no defaults (owner): unset = check fails = "not eligible". Shadow days are calendar days from shadow_start.
+- 2026-12-21 Phase 4-ALERTS: BrokerAdapter has only get_account. Position and open-order reads were built, then removed: the Phase 3 guard (test_ingest_isolation: no /v2/orders or /v2/positions in shipped code) forbids them, and it stays unweakened. They move to Phase 8 with order methods and an owner-approved guard revision. AlpacaPaperAdapter is a small GET-only client on the paper host, not ingest's client (services do not import each other). Account field names come from Alpaca's documented v2 object and are not yet checked against a real paper response.
+- 2026-12-21 Phase 4-ALERTS (review): The builder never claims PAPER_SUBMITTED. A PAPER_AUTO alert starts PAPER_PENDING. Only an executor acknowledgement (with_submitted, Phase 8) moves it to PAPER_SUBMITTED, then with_fill moves it to PAPER_FILLED. Follow-up ids are never truncated.
+- 2026-12-21 Phase 4-ALERTS (review): No calendar is ambiguity: entries are BLOCKED (market_closed). Promotion adds a check that the scorecard holds only shadow-period trades. The dispatcher does no I/O on the caller thread (drops counted; the worker writes stderr and audit), records error text only from DeliveryError, and keeps a bounded LRU of sent ids.
+- 2026-12-21 Phase 4-ALERTS: IBKR is a contract doc only (docs/BROKER_IBKR.md); no code, hosts, flags or secrets. It reuses KESTREL_MODE plus the Phase 11 Firestore flag.
+
 ## Follow-ups (open; tagged with the phase that must fix them)
 
 - [Done, Phase 3C] Firestore KillSwitchStore, BudgetStore (transactional) and ApprovalStore exist (packages/kestrel_gcp). Agent run state is still in memory (see follow-up below).
@@ -96,3 +111,10 @@ One line per non-obvious decision. Newest last.
 - 2026-12-22 Phase 3C: prevent_destroy on research-lake, audit-log and audit-head buckets (GCS has no deletion-protection flag); audit-log soft delete 30 days.
 - 2026-12-22 Phase 3C: Policy Troubleshooter (owner ran): orchestrator storage.objects.delete on audit-log bucket = NOT_GRANTED (only objectCreator/objectViewer there; no deny policies exist). Firestore checks returned INVALID_RESOURCE_NAME: the troubleshooter does not support named Firestore databases.
 - 2026-12-22 Phase 3C: Static project-IAM check (owner): orchestrator holds only datastore.user conditioned to kestrel-runtime and datastore.viewer conditioned to kestrel-control; no unconditioned grants. Condition format is still unproven by a real request (see open follow-up).
+- [Phase 4-ALERTS follow-up, needs owner apply] svc-alerts + kestrel-slack-alerts-webhook slot are in infra/main.tf; owner runs plan/apply and adds the webhook value.
+- [Phase 6/7] svc-alerts has no audit-bucket grant (owner: webhook read only). When alerts deploy, delivery records must reach the audit log: add an objectCreator grant or route through a service that has one.
+- [Phase 8] Verify AlpacaPaperAdapter parsing against a real paper account response (GET only) before reconciliation relies on it.
+- [Phase 8, owner decision] Add position and open-order reads to BrokerAdapter; requires revising the no-order/position-endpoint guard so only the executor package may name them.
+- [Phase 8] Alert dedupe is in memory; persist sent alert ids if restarts must not resend.
+- [Phase 8] Choose an earnings data source (owner) or keep the fixture provider (catalyst stays n/a).
+- [Phase 6/7, before deploy] If the alert builder runs as svc-alerts it cannot read kill switches (no Firestore grant), so every entry would be BLOCKED (safe, but useless). Decide where the builder runs (likely inside the executor) vs. where delivery runs.

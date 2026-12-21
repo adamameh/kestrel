@@ -1,1 +1,1 @@
-"""Kestrel executor service. Intentionally empty in Phase 0."""
+"""Kestrel executor service. Read-only paper broker adapter until Phase 8; no order path."""

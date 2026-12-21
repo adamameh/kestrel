@@ -4,8 +4,8 @@
 worker thread formats, sends (with a hard timeout and limited retries) and records
 the outcome. Every failure goes to the audit log and to stderr; if the audit log is
 itself down, stderr still gets the line. When the queue is full the alert is dropped,
-counted and written to stderr from the caller (cheap); the audit entry for drops is
-written later by the worker, so the caller never waits on audit I/O.
+only counted on the caller's thread; the worker later writes the drop count to
+stderr and the audit log, so the caller never does any I/O.
 
 Nothing here is ever read back by the order path.
 """
@@ -17,18 +17,20 @@ import queue
 import sys
 import threading
 import time
+from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from typing import Any, Final, TextIO
 
 from kestrel_alerts.formatting import slack_payload
 from kestrel_alerts.schema import TradeAlert
-from kestrel_alerts.slack import AlertSink
+from kestrel_alerts.slack import AlertSink, DeliveryError
 from kestrel_core.audit import AuditLog
 
 __all__ = ["ACTOR", "AlertDispatcher", "Deliverable", "alert_deliverable"]
 
 ACTOR: Final = "alert-dispatcher"
 _STOP: Final = object()
+_MAX_SENT: Final = 10_000
 
 
 class Deliverable:
@@ -69,7 +71,7 @@ class AlertDispatcher:
         self._dropped = 0
         self._dropped_reported = 0
         self._lock = threading.Lock()
-        self._sent: set[str] = set()
+        self._sent: OrderedDict[str, None] = OrderedDict()  # bounded LRU of sent keys
         self._worker = threading.Thread(target=self._run, name="alert-dispatcher", daemon=True)
         self._worker.start()
 
@@ -79,9 +81,8 @@ class AlertDispatcher:
         try:
             self._q.put_nowait(item)
         except queue.Full:
-            with self._lock:
+            with self._lock:  # counter only: no I/O on the caller's thread
                 self._dropped += 1
-            self._err(f"alert dropped: queue full ({item.kind} {item.key})")
             return False
         except Exception:  # noqa: BLE001 - submit must never raise into the order path
             return False
@@ -120,6 +121,7 @@ class AlertDispatcher:
             new = self._dropped - self._dropped_reported
             self._dropped_reported = self._dropped
         if new:
+            self._err(f"{new} alert(s) dropped: queue full")
             self._record("alert.dropped", {"count": new}, "queue_full")
 
     def _deliver(self, item: Deliverable) -> None:
@@ -131,12 +133,20 @@ class AlertDispatcher:
         for attempt in range(1, self._attempts + 1):
             try:
                 self._sink.send(item.payload)
-            except Exception as exc:  # noqa: BLE001 - message is status-only by contract
-                last = f"{type(exc).__name__}: {str(exc)[:120]}"
+            except Exception as exc:  # noqa: BLE001 - any sink failure is recorded, not raised
+                # Only DeliveryError text is status-only by contract; other errors could
+                # carry a URL, so record their type alone.
+                last = (
+                    f"DeliveryError: {str(exc)[:120]}"
+                    if isinstance(exc, DeliveryError)
+                    else type(exc).__name__
+                )
                 if attempt < self._attempts:
                     self._sleep(self._backoff * attempt)
                 continue
-            self._sent.add(item.key)
+            self._sent[item.key] = None
+            while len(self._sent) > _MAX_SENT:
+                self._sent.popitem(last=False)
             self._record("alert.delivered", {**base, "attempts": attempt}, "ok")
             return
         self._err(f"alert delivery failed ({item.kind} {item.key}): {last}")

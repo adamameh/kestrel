@@ -78,6 +78,25 @@ STORE BUILT (Phase 3C: requests in `kestrel-runtime`, decisions in
   results marked untrusted. Read those for prompt injection before approving.
 - Reject, or let it expire (24h), and the tool never runs.
 
+## Trade alerts and digest (Phase 4-ALERTS, NOT DEPLOYED)
+Alerts are display only: they never place, change or cancel orders. Until a
+strategy passes Phase 4 gates every alert is ALERT_ONLY (no order exists).
+- Preview offline (fixtures, no network): `uv run python scripts/alerts_dry_run.py`
+- Webhook secret `kestrel-slack-alerts-webhook`, readable only by `svc-alerts`
+  (after you apply infra). Load or rotate it with the hidden prompt, by hand:
+```sh
+read -rs "v?Slack webhook URL: "; echo
+printf '%s' "$v" | gcloud secrets versions add kestrel-slack-alerts-webhook --data-file=- --project=kestrel-agent-518402
+unset v
+```
+  To rotate: create a new webhook in Slack, add it as above, restart the alerts
+  service, disable the old version, then delete the old webhook in Slack.
+- Mute alerts: there is no deployed sender yet. Once deployed, disable the
+  current secret version (`gcloud secrets versions disable <V> --secret=kestrel-slack-alerts-webhook`);
+  the sender then fails to load and alerts go only to stderr/audit. Muting alerts
+  never affects trading or kill switches.
+- A webhook URL must never be pasted into chat, logs, tickets or code.
+
 ## Flatten all positions
 NOT BUILT (Phase 8). Until then there is no executor and no positions.
 Manual fallback for the paper account: the Alpaca paper dashboard.
