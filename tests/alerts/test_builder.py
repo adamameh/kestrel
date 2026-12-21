@@ -279,3 +279,11 @@ def test_exit_never_blocked_even_when_halted(
     assert a.exit
     assert a.exit.shares == 50
     assert a.fill.state is FillState.NOT_SUBMITTED
+
+
+def test_exit_uses_its_own_time_not_the_entrys(clock: FakeClock) -> None:
+    exit_sig_ts = datetime(2026, 12, 21, 19, 11, tzinfo=UTC)
+    clock.set(datetime(2026, 12, 21, 19, 12, tzinfo=UTC))
+    a = build_exit_alert(exit_signal(signal_ts=exit_sig_ts), clock=clock)
+    assert a.ts == clock.now()
+    assert a.alert_id == "fixture-orb:qqq:20261221t191100z:exit"

@@ -118,3 +118,4 @@ One line per non-obvious decision. Newest last.
 - [Phase 8] Alert dedupe is in memory; persist sent alert ids if restarts must not resend.
 - [Phase 8] Choose an earnings data source (owner) or keep the fixture provider (catalyst stays n/a).
 - [Phase 6/7, before deploy] If the alert builder runs as svc-alerts it cannot read kill switches (no Firestore grant), so every entry would be BLOCKED (safe, but useless). Decide where the builder runs (likely inside the executor) vs. where delivery runs.
+- [Phase 8] Review max_notional and sizing caps: the dry-run fixture (max_notional $50k on $100k equity) puts 49.92% of equity in one position. Set a per-position % of equity cap, owner-approved, before the executor runs.

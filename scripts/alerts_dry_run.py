@@ -39,6 +39,8 @@ from kestrel_core.risk import RiskBook, RiskBucketConfig
 D = Decimal
 NOW = datetime(2026, 12, 21, 15, 31, tzinfo=UTC)  # Mon 10:31 ET
 SIGNAL_TS = NOW - timedelta(minutes=1)
+EXIT_NOW = datetime(2026, 12, 21, 19, 12, tzinfo=UTC)  # 14:12 ET
+EXIT_SIGNAL_TS = EXIT_NOW - timedelta(minutes=1)
 
 
 class _FixtureGates:
@@ -101,6 +103,7 @@ def render() -> str:
         **common,  # type: ignore[arg-type]
     )
     filled = with_fill(with_submitted(auto, clock=clock), D("520.26"), clock=clock)
+    clock.set(EXIT_NOW)  # the exit happens later in the session
     exit_ = build_exit_alert(
         ExitSignal(
             strategy_id="fixture-orb",
@@ -109,7 +112,7 @@ def render() -> str:
             shares=96,
             reason="target hit",
             signal_price=D("525.00"),
-            signal_ts=SIGNAL_TS,
+            signal_ts=EXIT_SIGNAL_TS,
             entry_fill_price=D("520.26"),
         ),
         clock=clock,
