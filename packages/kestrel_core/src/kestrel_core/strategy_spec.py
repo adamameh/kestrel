@@ -24,6 +24,14 @@ Indicator meanings (all on completed bars only; value is None until warm):
 * minutes_since_open      (bar end - session open) in minutes
 * minutes_to_close        (session close - bar end) in minutes
 * const(value)
+
+Daily model values (Phase 5A.2), fixed before the session opens from EARLIER sessions
+only and constant all day (kestrel_models.indicators computes them):
+
+* garch_vol               GARCH(1,1) forecast of today's close-to-close volatility, as a
+                          fraction (0.012 = 1.2%), refitted on trailing data only
+* expected_range_upper    previous close (adjusted) x (1 + multiple x 20-session vol)
+* expected_range_lower    previous close (adjusted) x (1 - multiple x 20-session vol)
 """
 
 from __future__ import annotations
@@ -41,6 +49,7 @@ from kestrel_core.sizing import MAX_RISK_FRACTION
 from kestrel_core.trades import StrategyId
 
 __all__ = [
+    "DAILY_KINDS",
     "MAX_PERIOD",
     "SPEC_VERSION",
     "Atr",
@@ -48,8 +57,12 @@ __all__ = [
     "Comparison",
     "Condition",
     "Const",
+    "DailyIndicator",
     "Ema",
+    "ExpectedRangeLower",
+    "ExpectedRangeUpper",
     "FamilyId",
+    "GarchVol",
     "Hypothesis",
     "Indicator",
     "MinutesSinceOpen",
@@ -155,6 +168,26 @@ class Const(BaseModel):
     value: float = Field(ge=-1e9, le=1e9)
 
 
+class GarchVol(BaseModel):
+    model_config = _FROZEN
+    kind: Literal["garch_vol"] = "garch_vol"
+
+
+class ExpectedRangeUpper(BaseModel):
+    model_config = _FROZEN
+    kind: Literal["expected_range_upper"] = "expected_range_upper"
+    multiple: float = Field(gt=0, le=5, allow_inf_nan=False)
+
+
+class ExpectedRangeLower(BaseModel):
+    model_config = _FROZEN
+    kind: Literal["expected_range_lower"] = "expected_range_lower"
+    multiple: float = Field(gt=0, le=5, allow_inf_nan=False)
+
+
+DailyIndicator = GarchVol | ExpectedRangeUpper | ExpectedRangeLower
+DAILY_KINDS: Final = (GarchVol, ExpectedRangeUpper, ExpectedRangeLower)
+
 Indicator = (
     Price
     | Sma
@@ -166,6 +199,9 @@ Indicator = (
     | VwapDist
     | MinutesSinceOpen
     | MinutesToClose
+    | GarchVol
+    | ExpectedRangeUpper
+    | ExpectedRangeLower
 )
 Operand = Annotated[Indicator | Const, Field(discriminator="kind")]
 
@@ -274,6 +310,11 @@ class StrategySpec(BaseModel):
         if isinstance(self.stop, AtrStop):
             out.append(Atr(period=self.stop.period))
         return out
+
+    @property
+    def uses_daily(self) -> bool:
+        """True if the engine needs daily model values (kestrel_models.indicators)."""
+        return any(isinstance(o, DAILY_KINDS) for o in self.operands())
 
     @property
     def warmup_bars(self) -> int:

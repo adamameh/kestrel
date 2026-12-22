@@ -45,9 +45,10 @@ from kestrel_backtester.record import RunStamp, config_hash, data_hash
 from kestrel_core.adjust import CorporateAction
 from kestrel_core.bars import Bar, BarError, resample
 from kestrel_core.domain_types import Direction
-from kestrel_core.market_calendar import MarketCalendar
+from kestrel_core.market_calendar import MarketCalendar, Session
 from kestrel_core.risk import RiskBook, RiskBucketConfig
 from kestrel_core.signals import (
+    DailyValues,
     EntryOverride,
     ExitReason,
     PositionView,
@@ -60,6 +61,8 @@ from kestrel_core.signals import (
 from kestrel_core.sizing import SizingConstraints
 from kestrel_core.strategy_spec import StrategySpec
 from kestrel_core.trades import OrderSide, PaperTrade
+from kestrel_models.base import library_versions
+from kestrel_models.indicators import POLICY, daily_values
 
 __all__ = ["BacktestConfig", "BacktestEvent", "BacktestResult", "run_backtest"]
 
@@ -457,6 +460,11 @@ def run_backtest(  # noqa: PLR0913 - keyword-only; every input is part of the st
         # A null run must never be mistaken for the strategy's own result (review
         # finding): its config hash differs from every real run of the spec.
         run_json = {**run_json, "entry_override": "validation_null"}
+    daily: dict[str, dict[date, DailyValues]] = {}
+    if spec.uses_daily:
+        known = [Session(d, i.open_utc, i.close_utc) for d, i in sorted(sessions.items())]
+        daily = {s: daily_values(s, raw[s], actions, known) for s in spec.universe}
+        run_json = {**run_json, "daily_values": POLICY | library_versions()}
     stamp = RunStamp(
         git_sha=git_sha,
         spec_hash=spec.spec_hash(),
@@ -468,7 +476,8 @@ def run_backtest(  # noqa: PLR0913 - keyword-only; every input is part of the st
         book=RiskBook(config.risk),
     )  # fmt: skip
     engines = {
-        s: SignalEngine(spec, s, actions, entry_override=entry_override) for s in spec.universe
+        s: SignalEngine(spec, s, actions, entry_override=entry_override, daily=daily.get(s))
+        for s in spec.universe
     }
     states = {s: _State() for s in spec.universe}
 

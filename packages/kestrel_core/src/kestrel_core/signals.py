@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import operator
 from collections import deque
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
@@ -46,12 +46,17 @@ from kestrel_core.market_calendar import MarketCalendar
 from kestrel_core.risk import RiskBook, RiskDecision
 from kestrel_core.sizing import BindingCap, SizingConstraints, size_position
 from kestrel_core.strategy_spec import (
+    DAILY_KINDS,
     Atr,
     AtrStop,
     Comparison,
     Condition,
     Const,
+    DailyIndicator,
     Ema,
+    ExpectedRangeLower,
+    ExpectedRangeUpper,
+    GarchVol,
     Indicator,
     MinutesSinceOpen,
     MinutesToClose,
@@ -68,6 +73,7 @@ from kestrel_core.strategy_spec import (
 )
 
 __all__ = [
+    "DailyValues",
     "EntryOverride",
     "EntrySizing",
     "ExitReason",
@@ -150,6 +156,15 @@ class Signal:
     target_price: Decimal | None = None
     exit_reason: ExitReason | None = None
     note: str | None = None  # why an entry condition did not become an ENTER
+
+
+@dataclass(frozen=True)
+class DailyValues:
+    """One session's model values, known before its open. None = not defined yet."""
+
+    prev_close: float | None = None  # restated for actions going ex this session
+    range_vol: float | None = None  # 20-session volatility, a fraction
+    garch_vol: float | None = None  # a fraction
 
 
 # ------------------------------------------------------------------ features
@@ -318,9 +333,14 @@ class SignalEngine:
         actions: Sequence[CorporateAction] = (),
         *,
         entry_override: EntryOverride | None = None,
+        daily: Mapping[date, DailyValues] | None = None,
     ) -> None:
         if symbol not in spec.universe:
             raise ValueError(f"{symbol} is not in the spec universe")
+        if spec.uses_daily and daily is None:
+            raise ValueError("this spec uses daily model values and none were supplied")
+        self._daily = daily or {}
+        self._today = DailyValues()
         self._spec = spec
         self._symbol = symbol
         self._actions = tuple(a for a in actions if a.symbol == symbol)
@@ -355,11 +375,12 @@ class SignalEngine:
         if self._history and self._history[-1].day >= session.day:
             raise BarError("history reaches into or past the new session")
         self._session = session
+        self._today = self._daily.get(session.day, DailyValues())  # absent: rules are false
         self._entries_today = 0
         self._prev = {}
         self._features = {}
         for ind in self._spec.operands():
-            if isinstance(ind, Const) or ind in self._features:
+            if isinstance(ind, (Const, *DAILY_KINDS)) or ind in self._features:
                 continue
             f = _make(ind)
             if f is not None:
@@ -386,7 +407,18 @@ class SignalEngine:
             return (bar.end - s.open_utc) / timedelta(minutes=1)
         if isinstance(ind, MinutesToClose):
             return (s.close_utc - bar.end) / timedelta(minutes=1)
+        if isinstance(ind, GarchVol | ExpectedRangeUpper | ExpectedRangeLower):
+            return self._daily_value(ind)
         return self._features[ind].value()
+
+    def _daily_value(self, ind: DailyIndicator) -> float | None:
+        if isinstance(ind, GarchVol):
+            return self._today.garch_vol
+        c, v = self._today.prev_close, self._today.range_vol
+        if c is None or v is None:
+            return None
+        sign = 1 if isinstance(ind, ExpectedRangeUpper) else -1
+        return c * (1 + sign * ind.multiple * v)
 
     def _compare(self, key: tuple[str, int], c: Comparison, bar: Bar, s: SessionInfo) -> bool:
         lv, rv = self._value(c.left, bar, s), self._value(c.right, bar, s)

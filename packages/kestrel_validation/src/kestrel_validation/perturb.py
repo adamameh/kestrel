@@ -5,7 +5,7 @@ Steps (owner, Phase 4C):
 
 * +/-20% on every numeric parameter: indicator periods (rounded half-up; when
   rounding gives the same integer it moves by 1), non-timing constants (skipped at
-  0), stop ATR period, stop multiple, stop percent, target R multiple and
+  0), expected-range multiples, stop ATR period, stop multiple, stop percent, target R multiple and
   max_bars_held.
 * -2, -1, +1, +2 BARS on timing parameters, because timing is a classic overfit:
   entry_start_minutes, entry_cutoff_minutes, and any constant compared with
@@ -50,6 +50,7 @@ __all__ = [
 ]
 
 _PERIOD_KINDS: Final = {"sma", "ema", "ret", "rolling_high", "rolling_low", "atr"}
+_MULTIPLE_KINDS: Final = {"expected_range_upper", "expected_range_lower"}
 _TIMING_KINDS: Final = {"minutes_since_open", "minutes_to_close"}
 _PCT_STEPS: Final = (("-20%", Decimal("0.8")), ("+20%", Decimal("1.2")))
 _BAR_STEPS: Final = (-2, -1, 1, 2)
@@ -112,6 +113,8 @@ def _params(data: dict[str, Any]) -> list[tuple[Path, Literal["int", "dec", "flo
                 kind = opnd["kind"]
                 if kind in _PERIOD_KINDS:
                     out.append(((*path, "period"), "int"))
+                elif kind in _MULTIPLE_KINDS:
+                    out.append(((*path, "multiple"), "float"))
                 elif kind == "const":
                     other = sides["right" if side == "left" else "left"]["kind"]
                     out.append(((*path, "value"), "timing" if other in _TIMING_KINDS else "float"))

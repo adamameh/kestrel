@@ -67,6 +67,9 @@
               "atr": "#/$defs/Atr",
               "const": "#/$defs/Const",
               "ema": "#/$defs/Ema",
+              "expected_range_lower": "#/$defs/ExpectedRangeLower",
+              "expected_range_upper": "#/$defs/ExpectedRangeUpper",
+              "garch_vol": "#/$defs/GarchVol",
               "minutes_since_open": "#/$defs/MinutesSinceOpen",
               "minutes_to_close": "#/$defs/MinutesToClose",
               "price": "#/$defs/Price",
@@ -108,6 +111,15 @@
             },
             {
               "$ref": "#/$defs/MinutesToClose"
+            },
+            {
+              "$ref": "#/$defs/GarchVol"
+            },
+            {
+              "$ref": "#/$defs/ExpectedRangeUpper"
+            },
+            {
+              "$ref": "#/$defs/ExpectedRangeLower"
             },
             {
               "$ref": "#/$defs/Const"
@@ -124,6 +136,9 @@
               "atr": "#/$defs/Atr",
               "const": "#/$defs/Const",
               "ema": "#/$defs/Ema",
+              "expected_range_lower": "#/$defs/ExpectedRangeLower",
+              "expected_range_upper": "#/$defs/ExpectedRangeUpper",
+              "garch_vol": "#/$defs/GarchVol",
               "minutes_since_open": "#/$defs/MinutesSinceOpen",
               "minutes_to_close": "#/$defs/MinutesToClose",
               "price": "#/$defs/Price",
@@ -165,6 +180,15 @@
             },
             {
               "$ref": "#/$defs/MinutesToClose"
+            },
+            {
+              "$ref": "#/$defs/GarchVol"
+            },
+            {
+              "$ref": "#/$defs/ExpectedRangeUpper"
+            },
+            {
+              "$ref": "#/$defs/ExpectedRangeLower"
             },
             {
               "$ref": "#/$defs/Const"
@@ -255,6 +279,63 @@
         "period"
       ],
       "title": "Ema",
+      "type": "object"
+    },
+    "ExpectedRangeLower": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "expected_range_lower",
+          "default": "expected_range_lower",
+          "title": "Kind",
+          "type": "string"
+        },
+        "multiple": {
+          "exclusiveMinimum": 0,
+          "maximum": 5,
+          "title": "Multiple",
+          "type": "number"
+        }
+      },
+      "required": [
+        "multiple"
+      ],
+      "title": "ExpectedRangeLower",
+      "type": "object"
+    },
+    "ExpectedRangeUpper": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "expected_range_upper",
+          "default": "expected_range_upper",
+          "title": "Kind",
+          "type": "string"
+        },
+        "multiple": {
+          "exclusiveMinimum": 0,
+          "maximum": 5,
+          "title": "Multiple",
+          "type": "number"
+        }
+      },
+      "required": [
+        "multiple"
+      ],
+      "title": "ExpectedRangeUpper",
+      "type": "object"
+    },
+    "GarchVol": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "garch_vol",
+          "default": "garch_vol",
+          "title": "Kind",
+          "type": "string"
+        }
+      },
+      "title": "GarchVol",
       "type": "object"
     },
     "Hypothesis": {

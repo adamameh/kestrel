@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from kestrel_core.market_calendar import MarketCalendar
-from kestrel_core.strategy_spec import StrategySpec
+from kestrel_core.strategy_spec import DAILY_KINDS, GarchVol, StrategySpec
 from kestrel_core.trades import PaperTrade
 
 __all__ = [
@@ -68,12 +68,19 @@ def holding_sessions(spec: StrategySpec) -> int:
     return 1
 
 
+RANGE_SESSIONS = 21  # 20 returns need 21 closes
+# GARCH has no finite window. After 63 sessions a shock's weight is about 15% at a
+# persistence of 0.97. Its parameters look back further (up to 1000 sessions).
+GARCH_MEMORY_SESSIONS = 63
 SHORTEST_SESSION_MINUTES = 210  # early close 09:30-13:00 ET
 
 
 def warmup_sessions(spec: StrategySpec) -> int:
     """Sessions of history the engine keeps for indicators (re-seeded each session)."""
-    return math.ceil(spec.warmup_bars * spec.bar_minutes / SHORTEST_SESSION_MINUTES)
+    bars = math.ceil(spec.warmup_bars * spec.bar_minutes / SHORTEST_SESSION_MINUTES)
+    daily = [GARCH_MEMORY_SESSIONS if isinstance(o, GarchVol) else RANGE_SESSIONS
+             for o in spec.operands() if isinstance(o, DAILY_KINDS)]  # fmt: skip
+    return max([bars, *daily])
 
 
 def purge_embargo(specs: Iterable[StrategySpec]) -> tuple[int, int]:

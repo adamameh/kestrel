@@ -87,8 +87,21 @@ def test_series_rejects_bad_values() -> None:
 
 def test_package_has_no_network_llm_broker_or_cloud() -> None:
     allowed = {"arch", "numpy", "pydantic", "kestrel_core", "kestrel_models"}
-    stdlib = {"__future__", "abc", "collections", "dataclasses", "datetime", "hashlib",
-              "importlib", "itertools", "json", "math", "typing", "warnings"}  # fmt: skip
+    stdlib = {
+        "__future__",
+        "abc",
+        "collections",
+        "contextlib",
+        "dataclasses",
+        "datetime",
+        "hashlib",
+        "importlib",
+        "itertools",
+        "json",
+        "math",
+        "typing",
+        "warnings",
+    }
     files = sorted(PKG.glob("*.py"))
     assert len(files) >= 5
     for p in files:

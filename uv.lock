@@ -760,6 +760,7 @@ source = { editable = "services/backtester" }
 dependencies = [
     { name = "kestrel-core" },
     { name = "kestrel-lake" },
+    { name = "kestrel-models" },
     { name = "pydantic" },
 ]
 
@@ -767,6 +768,7 @@ dependencies = [
 requires-dist = [
     { name = "kestrel-core", editable = "packages/kestrel_core" },
     { name = "kestrel-lake", editable = "packages/kestrel_lake" },
+    { name = "kestrel-models", editable = "packages/kestrel_models" },
     { name = "pydantic", specifier = ">=2.7" },
 ]
 
