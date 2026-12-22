@@ -1,0 +1,180 @@
+"""Next-session variance models, simplest first. Zero-mean daily returns throughout."""
+
+from __future__ import annotations
+
+import math
+import warnings
+from collections.abc import Mapping, Sequence
+from typing import ClassVar, Final, Literal
+
+import numpy as np
+from arch import arch_model
+
+from kestrel_models.base import DailySeries, FitError, Kind, Model
+
+__all__ = ["ConstantVar", "Egarch", "Ewma", "Garch11", "GjrGarch", "HarRv", "RollingStd"]
+
+WINDOW: Final = 20
+MONTH: Final = 22
+_ABS_Z: Final = math.sqrt(2.0 / math.pi)  # E|z| of a standard normal
+
+
+def _mean_square(xs: Sequence[float]) -> float:
+    return math.fsum(x * x for x in xs) / len(xs)
+
+
+class ConstantVar(Model):
+    """The variance of the whole fit window: no volatility dynamics at all."""
+
+    name = "constant_var"
+    kind: ClassVar[Kind] = "variance"
+    min_fit = 250
+    min_history = 1
+
+    def _fit(self, s: DailySeries) -> dict[str, float]:
+        return {"v": _mean_square(s.ret)}
+
+    def predict(self, params: Mapping[str, float], h: DailySeries) -> float:  # noqa: ARG002
+        return params["v"]
+
+
+class RollingStd(Model):
+    name = "rolling_std"
+    kind: ClassVar[Kind] = "variance"
+    min_fit = WINDOW
+    min_history = WINDOW
+
+    @property
+    def hyper(self) -> dict[str, float]:
+        return {"window": WINDOW}
+
+    def _fit(self, s: DailySeries) -> dict[str, float]:  # noqa: ARG002 - nothing to fit
+        return {}
+
+    def predict(self, params: Mapping[str, float], h: DailySeries) -> float:  # noqa: ARG002
+        return _mean_square(h.ret[-WINDOW:])
+
+
+class Ewma(Model):
+    """RiskMetrics: v' = lam v + (1 - lam) r^2 with lam fixed at 0.94, not fitted."""
+
+    name = "ewma"
+    kind: ClassVar[Kind] = "variance"
+    min_fit = WINDOW
+    min_history = WINDOW
+    LAM: Final = 0.94
+
+    @property
+    def hyper(self) -> dict[str, float]:
+        return {"lam": self.LAM}
+
+    def _fit(self, s: DailySeries) -> dict[str, float]:  # noqa: ARG002 - nothing to fit
+        return {}
+
+    def predict(self, params: Mapping[str, float], h: DailySeries) -> float:  # noqa: ARG002
+        v = _mean_square(h.ret[:WINDOW])
+        for r in h.ret:
+            v = self.LAM * v + (1 - self.LAM) * r * r
+        return v
+
+
+class _Arch(Model):
+    """Gaussian QML fit by ``arch``; the forecast recursion below is our own and is
+    tested against arch's. It starts at the fit window's variance ``v0``."""
+
+    kind: ClassVar[Kind] = "variance"
+    min_fit = 500
+    min_history = MONTH
+    vol: ClassVar[Literal["garch", "egarch"]] = "garch"
+    asym: ClassVar[int] = 0
+
+    def _fit(self, s: DailySeries) -> dict[str, float]:
+        y = np.asarray(s.ret, dtype=float)
+        am = arch_model(y, mean="zero", vol=self.vol, p=1, o=self.asym, q=1,
+                        dist="normal", rescale=False)  # fmt: skip
+        res = None
+        for start in (None, *self._starts(_mean_square(s.ret))):
+            x0 = None if start is None else np.array(start)
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")  # convergence is checked just below
+                res = am.fit(disp="off", show_warning=False, starting_values=x0)
+            if res.convergence_flag == 0:
+                break
+        if res is None or res.convergence_flag != 0:
+            raise FitError(f"{self.name}: the optimizer did not converge")
+        p = {k.replace("[1]", ""): float(v) for k, v in zip(am._all_parameter_names(),
+             np.asarray(res.params), strict=True)}  # fmt: skip
+        return {**p, "v0": _mean_square(s.ret), "bic": float(res.bic),
+                "loglik": float(res.loglikelihood)}  # fmt: skip
+
+    def _starts(self, v: float) -> list[list[float]]:
+        """Fixed fallback starting points (no randomness), tried in order."""
+        out = []
+        for a, b in ((0.05, 0.90), (0.10, 0.80), (0.02, 0.50)):
+            if self.vol == "egarch":
+                out.append([(1 - b) * math.log(v), a, 0.0, b])
+            else:
+                out.append([v * (1 - a - b), a, *([0.01] * self.asym), b])
+        return out
+
+    def _step(self, p: Mapping[str, float], v: float, r: float) -> float:
+        raise NotImplementedError
+
+    def predict(self, params: Mapping[str, float], h: DailySeries) -> float:
+        v = params["v0"]
+        for r in h.ret:
+            v = self._step(params, v, r)
+        return v
+
+
+class Garch11(_Arch):
+    name = "garch11"
+
+    def _step(self, p: Mapping[str, float], v: float, r: float) -> float:
+        return p["omega"] + p["alpha"] * r * r + p["beta"] * v
+
+
+class GjrGarch(_Arch):
+    name = "gjr_garch"
+    asym = 1
+
+    def _step(self, p: Mapping[str, float], v: float, r: float) -> float:
+        a = p["alpha"] + (p["gamma"] if r < 0 else 0.0)
+        return p["omega"] + a * r * r + p["beta"] * v
+
+
+class Egarch(_Arch):
+    name = "egarch"
+    vol = "egarch"
+    asym = 1
+
+    def _step(self, p: Mapping[str, float], v: float, r: float) -> float:
+        z = r / math.sqrt(v)
+        return math.exp(p["omega"] + p["alpha"] * (abs(z) - _ABS_Z) + p["gamma"] * z
+                        + p["beta"] * math.log(v))  # fmt: skip
+
+
+class HarRv(Model):
+    """Corsi (2009): OLS of next RV on the last day, week (5) and month (22) means.
+    A forecast below the smallest RV of the fit window is raised to it."""
+
+    name = "har_rv"
+    kind: ClassVar[Kind] = "variance"
+    min_fit = 250
+    min_history = MONTH
+
+    @staticmethod
+    def _x(rv: Sequence[float]) -> list[float]:
+        return [1.0, rv[-1], math.fsum(rv[-5:]) / 5, math.fsum(rv[-MONTH:]) / MONTH]
+
+    def _fit(self, s: DailySeries) -> dict[str, float]:
+        x = np.array([self._x(s.rv[i - MONTH : i]) for i in range(MONTH, len(s))])
+        y = np.asarray(s.rv[MONTH:])
+        b, _, rank, _ = np.linalg.lstsq(x, y, rcond=None)
+        if rank < 4:
+            raise FitError("har_rv: collinear regressors")
+        return {"b0": b[0], "bd": b[1], "bw": b[2], "bm": b[3], "floor": min(s.rv)}
+
+    def predict(self, params: Mapping[str, float], h: DailySeries) -> float:
+        c = (params["b0"], params["bd"], params["bw"], params["bm"])
+        return max(params["floor"], math.fsum(a * b for a, b in zip(c, self._x(h.rv), strict=True)))

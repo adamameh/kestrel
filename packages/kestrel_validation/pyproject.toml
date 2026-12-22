@@ -3,7 +3,7 @@ name = "kestrel-validation"
 version = "0.0.0"
 description = "Kestrel validation harness (governance-owned): trial registry, purged walk-forward, CPCV, PBO, Deflated Sharpe, sealed-holdout access."
 requires-python = ">=3.12,<3.13"
-dependencies = ["kestrel-core", "kestrel-lake", "kestrel-backtester", "pydantic>=2.7"]
+dependencies = ["kestrel-core", "kestrel-lake", "kestrel-backtester", "kestrel-models", "pydantic>=2.7", "scipy>=1.18", "statsmodels==0.15.0"]
 
 [build-system]
 requires = ["hatchling"]
@@ -15,4 +15,5 @@ packages = ["src/kestrel_validation"]
 [tool.uv.sources]
 kestrel-core = { workspace = true }
 kestrel-lake = { workspace = true }
+kestrel-models = { workspace = true }
 kestrel-backtester = { workspace = true }

@@ -9,6 +9,7 @@ dependencies = [
     "kestrel-gcp",
     "kestrel-alerts",
     "kestrel-lake",
+    "kestrel-models",
     "kestrel-ingest",
     "kestrel-executor",
     "kestrel-research",
@@ -41,6 +42,7 @@ kestrel-agents = { workspace = true }
 kestrel-gcp = { workspace = true }
 kestrel-alerts = { workspace = true }
 kestrel-lake = { workspace = true }
+kestrel-models = { workspace = true }
 kestrel-ingest = { workspace = true }
 kestrel-executor = { workspace = true }
 kestrel-research = { workspace = true }
@@ -78,6 +80,7 @@ mypy_path = [
     "packages/kestrel_gcp/src",
     "packages/kestrel_alerts/src",
     "packages/kestrel_lake/src",
+    "packages/kestrel_models/src",
     "packages/kestrel_validation/src",
     "services/ingest/src",
     "services/executor/src",
@@ -113,4 +116,8 @@ ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
 module = ["google.cloud.storage", "google.cloud.storage.*"]  # ships no py.typed
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["scipy", "scipy.*", "statsmodels", "statsmodels.*"]  # ship no type information
 ignore_missing_imports = true
