@@ -12,11 +12,10 @@
 #       (var.grant_research_lake_read, default false; RUNBOOK order).
 #   submissions topic: the ONE thing research can write. Research SAs publish;
 #       kst-governance pulls from its subscription and decides (drain job).
-#   impersonation: the owner (var.owner_member) may mint tokens for kst-governance
-#       (local governance runs, Q4). NO standing grant on kst-promotion (owner,
-#       4E): the holdout reader is granted just in time with gcloud and revoked
-#       right after (RUNBOOK). Research SAs and the orchestrator only while
-#       var.wall_test is true; then set it back to false and apply again.
+#   impersonation: NO standing TokenCreator for the owner on any SA (owner, 4E).
+#       kst-governance and kst-promotion are granted just in time with gcloud
+#       around each run and revoked right after (RUNBOOK). Research SAs and the
+#       orchestrator only while var.wall_test is true; then set it back to false.
 #   dead letters: a submission that is still not decidable after
 #       max_delivery_attempts goes to a dead-letter topic held for 31 days, and an
 #       alert fires. A second alert fires when the drain falls a day behind.
@@ -43,10 +42,8 @@ locals {
 
   # orchestrator: the open Phase 3C check (Firestore IAM Condition proven by a
   # real request) runs in the same impersonation test.
-  impersonation_targets = var.owner_member == "" ? toset([]) : (
-    var.wall_test
-    ? setunion(toset(["governance", "orchestrator"]), local.research_identities)
-    : toset(["governance"])
+  impersonation_targets = (var.owner_member == "" || !var.wall_test) ? toset([]) : setunion(
+    toset(["orchestrator"]), local.research_identities
   )
 }
 
@@ -218,6 +215,19 @@ resource "google_pubsub_subscription_iam_member" "dead_letter_ack" {
   member       = local.pubsub_service_agent
 }
 
+# The owner's email (var.alert_email, set only in the gitignored terraform.tfvars).
+resource "google_monitoring_notification_channel" "owner_email" {
+  count = nonsensitive(var.alert_email == "") ? 0 : 1 # emptiness only; the address stays sensitive
+
+  display_name = "Kestrel owner email"
+  type         = "email"
+  labels = {
+    email_address = var.alert_email
+  }
+
+  depends_on = [google_project_service.apis]
+}
+
 resource "google_monitoring_alert_policy" "submissions_dead_letter" {
   display_name = "Kestrel: research submission dead-lettered"
   combiner     = "OR"
@@ -236,7 +246,7 @@ resource "google_monitoring_alert_policy" "submissions_dead_letter" {
     }
   }
 
-  notification_channels = var.alert_notification_channels
+  notification_channels = google_monitoring_notification_channel.owner_email[*].name
   depends_on            = [google_project_service.apis]
 }
 
@@ -258,7 +268,7 @@ resource "google_monitoring_alert_policy" "submissions_drain_behind" {
     }
   }
 
-  notification_channels = var.alert_notification_channels
+  notification_channels = google_monitoring_notification_channel.owner_email[*].name
   depends_on            = [google_project_service.apis]
 }
 

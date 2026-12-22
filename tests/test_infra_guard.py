@@ -518,12 +518,13 @@ def test_research_lake_read_is_off_until_the_owner_flips_it() -> None:
 
 
 def test_impersonation_only_for_the_owner_and_research_only_during_the_wall_test() -> None:
+    # No standing TokenCreator for the owner on ANY SA (owner, 4E): governance and
+    # promotion are granted just in time (RUNBOOK); research and the orchestrator
+    # only while wall_test is true.
     assert local("impersonation_targets") == (
-        '${var.owner_member == "" ? toset([]) : (var.wall_test ? '
-        'setunion(toset(["governance", "orchestrator"]), '
-        "local.research_identities) : "
-        'toset(["governance"]))}'
-    )  # no standing token creator on kst-promotion: just in time (RUNBOOK)
+        '${(var.owner_member == "" || !var.wall_test) ? toset([]) : setunion('
+        'toset(["orchestrator"]), local.research_identities)}'
+    )
     assert body_var("wall_test")["default"] is False
     assert body_var("owner_member")["default"] == ""
     # a human only: the validation refuses service accounts and groups
@@ -562,7 +563,23 @@ def test_governance_alerts_watch_dead_letters_and_a_stalled_drain() -> None:
     assert "submissions_governance.name" in str(behind["conditions"])
     assert "oldest_unacked_message_age" in str(behind["conditions"])
     for b in (dead, behind):
-        assert b["notification_channels"] == "${var.alert_notification_channels}"
+        assert b["notification_channels"] == (
+            "${google_monitoring_notification_channel.owner_email[*].name}"
+        )
+    ch = body("google_monitoring_notification_channel", "owner_email")
+    assert ch["type"] == "email"
+    assert ch["labels"] == {"email_address": "${var.alert_email}"}
+    assert ch["count"] == '${nonsensitive(var.alert_email == "") ? 0 : 1}'
+    v = body_var("alert_email")
+    assert v["default"] == ""
+    assert v["sensitive"] is True  # kept out of plan output; set only in tfvars
+
+
+def test_no_email_address_is_committed_in_terraform() -> None:
+    import re as _re  # noqa: PLC0415
+
+    addrs = _re.findall(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[a-z]{2,}", tf_text())
+    assert [a for a in addrs if not a.endswith(".iam.gserviceaccount.com")] == []
 
 
 def test_audit_log_creators_are_confined_to_their_own_prefix() -> None:

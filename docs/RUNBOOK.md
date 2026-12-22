@@ -272,8 +272,8 @@ never apply a plan that replaces Firestore). Fix, owner only:
 
 ## Phase 4E: move the holdout behind IAM (owner runs every step, in order)
 P=kestrel-agent-518402. Research identities get NO lake read until step 7.
-0. infra/terraform.tfvars: add `owner_member = "user:<your email>"` (optionally
-   `alert_notification_channels = ["projects/$P/notificationChannels/<id>"]`). Then
+0. infra/terraform.tfvars (gitignored): add `owner_member = "user:<your email>"` (used only
+   while wall_test = true) and `alert_email = "<your email>"` (governance alerts). Then
    `cd infra && terraform plan -out=tfplan` (review), `terraform apply tfplan`.
 1. `uv run python scripts/split_holdout.py` (local; writes data/lake_split/research
    and data/lake_split/holdout/batch-0001).
@@ -289,28 +289,36 @@ P=kestrel-agent-518402. Research identities get NO lake read until step 7.
    `uv run python scripts/split_holdout.py --check data/lake` (must report 0 files)
    `rm -rf data/lake_full_TO_DELETE data/lake_split`
 7. tfvars: `grant_research_lake_read = true`, `wall_test = true`; plan + apply.
-8. Grant kst-promotion just in time (below), then
+8. Grant kst-governance and kst-promotion just in time (below), then
    `uv run python scripts/prove_governance_wall.py --expect-lake-read --with-promotion` -> every line PASS.
-   Revoke the promotion grant (below).
+   Revoke both grants (below).
 9. tfvars: `wall_test = false`; plan + apply (removes research/orchestrator TokenCreator).
 
-### kst-promotion: just-in-time impersonation (no standing grant)
-Only for a holdout read (gate job `evaluate`) or the wall test. Grant, run, revoke:
+### Just-in-time impersonation: kst-governance and kst-promotion (no standing grant)
+You hold no TokenCreator on any SA. Around EVERY governance run, grant, run, revoke:
+    ME="user:<your email>"
+    gcloud iam service-accounts add-iam-policy-binding kst-governance@$P.iam.gserviceaccount.com \
+      --member="$ME" --role=roles/iam.serviceAccountTokenCreator
+    # evaluate (holdout read) and the wall test also need kst-promotion:
     gcloud iam service-accounts add-iam-policy-binding kst-promotion@$P.iam.gserviceaccount.com \
-      --member="user:<your email>" --role=roles/iam.serviceAccountTokenCreator
-    # ... run the governance job / wall test ...
+      --member="$ME" --role=roles/iam.serviceAccountTokenCreator
+    # ... run the governance job / wall test (wait a minute or two for IAM) ...
+    gcloud iam service-accounts remove-iam-policy-binding kst-governance@$P.iam.gserviceaccount.com \
+      --member="$ME" --role=roles/iam.serviceAccountTokenCreator
     gcloud iam service-accounts remove-iam-policy-binding kst-promotion@$P.iam.gserviceaccount.com \
-      --member="user:<your email>" --role=roles/iam.serviceAccountTokenCreator
-Check nothing is left: `gcloud iam service-accounts get-iam-policy kst-promotion@$P.iam.gserviceaccount.com`
-(empty bindings). IAM changes can take a few minutes to apply either way.
-Terraform does not manage this binding (a manual member on that SA is not reverted by apply).
+      --member="$ME" --role=roles/iam.serviceAccountTokenCreator
+Check nothing is left (both must show no TokenCreator binding):
+    gcloud iam service-accounts get-iam-policy kst-governance@$P.iam.gserviceaccount.com
+    gcloud iam service-accounts get-iam-policy kst-promotion@$P.iam.gserviceaccount.com
+Terraform does not manage these bindings; apply neither adds nor removes them.
 
 ### Governance job (the one entry point; refuses unless it runs as kst-governance)
+JIT grant first (above): kst-governance for drain; kst-governance + kst-promotion for evaluate.
     uv run python scripts/governance_job.py drain            # decide research submissions
-    uv run python scripts/governance_job.py evaluate --seq N --hash H   # gates (JIT promotion grant)
+    uv run python scripts/governance_job.py evaluate --seq N --hash H   # gates + holdout read
 drain exit 1 = stopped on an undecided message (left queued; fix the cause, rerun).
 "deferred" messages (dependency not recorded yet) come back after a 60-600 s back-off;
-after 20 deliveries they go to kestrel-trial-submissions-dead (alert fires). Inspect:
+after 20 deliveries they go to kestrel-trial-submissions-dead (alert email fires). Inspect:
     gcloud pubsub subscriptions pull kestrel-trial-submissions-dead-hold --limit=10
 (without --auto-ack: read only). Republishing a dead letter is a manual owner decision.
 The governance audit chain is under governance/ in the audit-log bucket; checkpoint it with

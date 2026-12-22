@@ -38,13 +38,19 @@ variable "owner_member" {
 }
 
 variable "wall_test" {
-  description = "Phase 4E: temporarily let owner_member impersonate team-research, svc-research and orchestrator for the impersonation test (kst-promotion is granted just in time, see RUNBOOK). Set back to false and apply after the test."
+  description = "Phase 4E: temporarily let owner_member impersonate team-research, svc-research and orchestrator for the impersonation test (kst-governance and kst-promotion are granted just in time, see RUNBOOK). Set back to false and apply after the test."
   type        = bool
   default     = false
 }
 
-variable "alert_notification_channels" {
-  description = "Phase 4E: Cloud Monitoring notification channel ids for governance alerts (dead letters, drain behind). Empty = alerts show in the console only."
-  type        = list(string)
-  default     = []
+variable "alert_email" {
+  description = "Phase 4E: owner email for governance alerts (dead letters, drain behind). Set ONLY in the gitignored terraform.tfvars. Empty = alerts show in the console only."
+  type        = string
+  default     = ""
+  sensitive   = true
+
+  validation {
+    condition     = var.alert_email == "" || can(regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", var.alert_email))
+    error_message = "alert_email must be an email address or empty."
+  }
 }

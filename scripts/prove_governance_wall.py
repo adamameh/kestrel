@@ -125,7 +125,7 @@ def _checks(  # noqa: PLR0915 - one flat list of checks reads best
         except Exception as exc:
             raise SystemExit(
                 f"cannot act as kst-{short} ({type(exc).__name__}: {exc}); apply "
-                "wall_test = true (and the promotion JIT grant) first"
+                "wall_test = true and the governance (+ promotion) JIT grants first"
             ) from exc
         creds[short] = cr
 
