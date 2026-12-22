@@ -65,6 +65,24 @@ def parsed() -> tuple[dict[tuple[str, str], Body], Body]:
     return resources, locals_
 
 
+def _docs() -> list[Any]:
+    out = []
+    for path in sorted(INFRA.glob("*.tf")):
+        with path.open() as f:
+            out.append(hcl2.load(f))
+    return out
+
+
+def data_body(dtype: str, name: str) -> Body:
+    for doc in _docs():
+        for block in doc.get("data", []):
+            for t, named in block.items():
+                for n, b in named.items():
+                    if (unq(t), unq(n)) == (dtype, name):
+                        return norm(b)  # type: ignore[no-any-return]
+    raise AssertionError(f"data {dtype}.{name} not found")
+
+
 def resources() -> dict[tuple[str, str], Body]:
     return parsed()[0]
 
@@ -122,9 +140,9 @@ IAM_RE = re.compile(r"^google_.*_iam_")
 ALLOWED_IAM = {
     ("google_secret_manager_secret_iam_member", "reader"),
     ("google_project_iam_member", "firestore_db"),
-    ("google_storage_bucket_iam_member", "audit"),
+    ("google_storage_bucket_iam_member", "audit_log"),
     # Phase 4E (infra/governance.tf)
-    ("google_storage_bucket_iam_member", "governance"),
+    ("google_storage_bucket_iam_policy", "sealed"),  # authoritative (4E)
     ("google_storage_bucket_iam_member", "research_lake_reader"),
     ("google_pubsub_topic_iam_member", "submit"),
     ("google_pubsub_subscription_iam_member", "drain"),
@@ -159,10 +177,9 @@ EXPECTED_IAM_BODIES: dict[tuple[str, str], Body] = {
         ],
         "depends_on": ["${google_firestore_database.safety}"],
     },
-    ("google_storage_bucket_iam_member", "audit"): {
+    ("google_storage_bucket_iam_member", "audit_log"): {
         "for_each": "${local.audit_bucket_access}",
-        "bucket": '${each.value.bucket == "log" ? google_storage_bucket.audit_log.name '
-        ": google_storage_bucket.audit_head.name}",
+        "bucket": "${google_storage_bucket.audit_log.name}",
         "role": "${each.value.role}",
         "member": SA_MEMBER,
         "dynamic": [
@@ -181,12 +198,10 @@ EXPECTED_IAM_BODIES: dict[tuple[str, str], Body] = {
             }
         ],
     },
-    ("google_storage_bucket_iam_member", "governance"): {
-        "for_each": "${local.governance_bucket_access}",
-        "bucket": '${each.value.bucket == "ledger" ? google_storage_bucket.governance_ledger.name '
-        ": google_storage_bucket.holdout.name}",
-        "role": "${each.value.role}",
-        "member": SA_MEMBER,
+    ("google_storage_bucket_iam_policy", "sealed"): {
+        "for_each": "${local.sealed_bucket_grants}",
+        "bucket": "${local.sealed_buckets[each.key]}",
+        "policy_data": "${data.google_iam_policy.sealed[each.key].policy_data}",
     },
     ("google_storage_bucket_iam_member", "research_lake_reader"): {
         "for_each": "${local.research_lake_readers}",
@@ -311,18 +326,6 @@ EXPECTED_AUDIT_ACCESS = {
         "role": "roles/storage.objectCreator",
         "prefix": "governance/",
     },
-    "governance-head-user": {
-        "bucket": "head",
-        "sa": "governance",
-        "role": "roles/storage.objectUser",
-        "prefix": "",
-    },
-    "orchestrator-head-ro": {
-        "bucket": "head",
-        "sa": "orchestrator",
-        "role": "roles/storage.objectViewer",
-        "prefix": "",
-    },
 }
 
 
@@ -365,14 +368,13 @@ def test_firestore_grants_are_exactly_the_expected_ones() -> None:
 def test_audit_bucket_grants_are_exactly_the_expected_ones() -> None:
     access = local("audit_bucket_access")
     assert access == EXPECTED_AUDIT_ACCESS
-    log_roles = {g["role"] for g in access.values() if g["bucket"] == "log"}
+    assert {g["bucket"] for g in access.values()} == {"log"}  # head: sealed policy
+    log_roles = {g["role"] for g in access.values()}
     assert log_roles <= {"roles/storage.objectCreator", "roles/storage.objectViewer"}
-    head_writers = {
-        g["sa"]
-        for g in access.values()
-        if g["bucket"] == "head" and g["role"] != "roles/storage.objectViewer"
-    }
-    assert head_writers == {"governance"}
+    head = local("sealed_bucket_grants")["head"]
+    writers = {sa for role, sas in head.items() if role != "roles/storage.objectViewer"
+               for sa in sas}  # fmt: skip
+    assert writers == {"governance"}
 
 
 def test_project_iam_needs_a_condition_on_every_member() -> None:
@@ -466,46 +468,85 @@ def test_research_lake_deletes_only_noncurrent_versions_after_30_days() -> None:
 
 # ------------------------------------------------------------------ Phase 4E: governance wall
 
-EXPECTED_GOVERNANCE_ACCESS = {
-    "governance-ledger-creator": {
-        "bucket": "ledger", "sa": "governance", "role": "roles/storage.objectCreator",
-    },
-    "governance-ledger-viewer": {
-        "bucket": "ledger", "sa": "governance", "role": "roles/storage.objectViewer",
-    },
-    "promotion-holdout-viewer": {
-        "bucket": "holdout", "sa": "promotion", "role": "roles/storage.objectViewer",
-    },
+EXPECTED_SEALED_GRANTS = {
+    "ledger": {"roles/storage.objectCreator": ["governance"],
+               "roles/storage.objectViewer": ["governance"]},
+    "holdout": {"roles/storage.objectViewer": ["promotion"]},
+    "head": {"roles/storage.objectUser": ["governance"],
+             "roles/storage.objectViewer": ["orchestrator"]},
 }  # fmt: skip
 RESEARCH = {"team-research", "svc-research"}
 
 
-def test_governance_bucket_grants_are_exactly_the_expected_ones() -> None:
-    assert local("governance_bucket_access") == EXPECTED_GOVERNANCE_ACCESS
+def test_sealed_bucket_grants_are_exactly_the_expected_ones() -> None:
+    assert local("sealed_bucket_grants") == EXPECTED_SEALED_GRANTS
+    assert local("sealed_buckets") == {
+        "ledger": "${google_storage_bucket.governance_ledger.name}",
+        "holdout": "${google_storage_bucket.holdout.name}",
+        "head": "${google_storage_bucket.audit_head.name}",
+    }
+
+
+def test_sealed_policies_keep_only_project_owner_and_explicit_grants() -> None:
+    """Owner (4E): Google's projectViewer/projectEditor convenience bindings are
+    removed from the ledger, holdout and audit-head buckets; the policy is
+    authoritative, so only these bindings exist."""
+    pol = data_body("google_iam_policy", "sealed")
+    assert pol["for_each"] == "${local.sealed_bucket_grants}"
+    assert pol["binding"] == [
+        {"role": "roles/storage.legacyBucketOwner", "members": ["projectOwner:${var.project_id}"]},
+        {"role": "roles/storage.legacyObjectOwner", "members": ["projectOwner:${var.project_id}"]},
+    ]
+    assert pol["dynamic"] == [{"binding": {
+        "for_each": "${each.value}",
+        "content": [{"role": "${binding.key}", "members": (
+            '${[for sa in binding.value : "serviceAccount:${google_service_account.sa[sa].email}"]}'
+        )}],
+    }}]  # fmt: skip
+    text = tf_text()
+    for convenience in ("projectViewer:", "projectEditor:", "legacyBucketReader",
+                        "legacyObjectReader"):  # fmt: skip
+        assert convenience not in text, convenience
+    # Nothing else may grant on the sealed buckets (a member would fight the policy).
+    for (t, n), b in resources().items():
+        if t.startswith("google_storage_bucket_iam_") and (t, n) != (
+            "google_storage_bucket_iam_policy", "sealed"):  # fmt: skip
+            assert not {"governance_ledger", "holdout", "audit_head"} & set(
+                re.findall(r"google_storage_bucket\.(\w+)\.name", str(b.get("bucket")))
+            ), (t, n)
+
+
+def test_the_migration_forgets_old_grants_without_revoking_them() -> None:
+    removed = [b for doc in _docs() for b in doc.get("removed", [])]
+    froms = {norm(b)["from"] for b in removed}
+    assert froms == {"${google_storage_bucket_iam_member.governance}",
+                     "${google_storage_bucket_iam_member.audit}"}  # fmt: skip
+    assert all(norm(b)["lifecycle"] == [{"destroy": False}] for b in removed)
 
 
 def test_only_governance_writes_the_ledger_and_only_promotion_reads_the_holdout() -> None:
-    g = local("governance_bucket_access").values()
-    assert {x["sa"] for x in g if x["bucket"] == "ledger"} == {"governance"}
-    assert {x["role"] for x in g if x["bucket"] == "ledger"} == {
-        "roles/storage.objectCreator",
-        "roles/storage.objectViewer",
+    g = local("sealed_bucket_grants")
+    assert g["ledger"] == {
+        "roles/storage.objectCreator": ["governance"],
+        "roles/storage.objectViewer": ["governance"],
     }  # no overwrite/delete
-    assert [x for x in g if x["bucket"] == "holdout"] == [
-        {"bucket": "holdout", "sa": "promotion", "role": "roles/storage.objectViewer"}
-    ]
+    assert g["holdout"] == {"roles/storage.objectViewer": ["promotion"]}
 
 
 def test_promotion_has_no_other_grant_anywhere() -> None:
     assert "promotion" not in {v["sa"] for v in local("audit_bucket_access").values()}
+    sealed = local("sealed_bucket_grants")
+    assert [b for b, g in sealed.items() for sas in g.values() if "promotion" in sas] == ["holdout"]
     assert "promotion" not in {v["sa"] for v in local("firestore_access").values()}
     assert "promotion" not in set(local("secrets").values())
     assert "promotion" not in local("research_identities")
 
 
 def test_research_identities_hold_no_governance_audit_or_holdout_grant() -> None:
-    for grants in ("governance_bucket_access", "audit_bucket_access", "firestore_access"):
+    for grants in ("audit_bucket_access", "firestore_access"):
         assert not RESEARCH & {v["sa"] for v in local(grants).values()}, grants
+    sealed = local("sealed_bucket_grants")
+    assert not RESEARCH & {sa for g in sealed.values() for sas in g.values() for sa in sas}
     assert not RESEARCH & set(local("secrets").values())
     assert local("research_identities") == '${toset(["team-research", "svc-research"])}'
 

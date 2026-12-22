@@ -215,3 +215,19 @@ def test_iam_probe_reads_only_the_held_permissions() -> None:
         raise _err("NotFound")
 
     assert classify(holds(missing, "storage.objects.get"))[0] == "error"  # never "denied"
+
+
+def test_convenience_bindings_are_detected_and_project_owner_is_not() -> None:
+    from scripts.prove_governance_wall import convenience_members  # noqa: PLC0415
+
+    sealed = [
+        {"role": "roles/storage.legacyBucketOwner", "members": {"projectOwner:p"}},
+        {"role": "roles/storage.objectViewer", "members": {"serviceAccount:kst-promotion@p"}},
+    ]
+    assert convenience_members(sealed) == []
+    default = [
+        *sealed,
+        {"role": "roles/storage.legacyBucketReader", "members": {"projectViewer:p"}},
+        {"role": "roles/storage.legacyObjectOwner", "members": {"projectEditor:p"}},
+    ]
+    assert convenience_members(default) == ["projectEditor:p", "projectViewer:p"]

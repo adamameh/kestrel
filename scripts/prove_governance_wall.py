@@ -23,7 +23,9 @@ consume the submissions subscription; MUST NOT: delete in the ledger, list the
 holdout, create in the audit log outside governance/. Orchestrator MUST NOT
 create in the audit log under governance/ or in kestrel-control; MUST create and
 delete a doc in kestrel-runtime. Promotion (--with-promotion) MUST list/get the
-holdout and MUST NOT create in it or list the ledger.
+holdout and MUST NOT create in it or list the ledger. The ledger, holdout and
+audit-head bucket policies MUST hold no projectViewer/projectEditor member (read
+with your own ADC; "allowed" = clean).
 
 Writes: only the runtime Firestore doc (deleted at once). A real create that
 succeeds where it must be denied leaves a wall-test/ object and prints WALL
@@ -78,6 +80,16 @@ def classify(fn: Callable[[], object]) -> tuple[Got, str]:
     except Exception as exc:  # noqa: BLE001 - reported, counts as a failed check
         return "error", f"{type(exc).__name__}: {exc}"[:200]
     return ("denied", "not held") if got is False else ("allowed", "")
+
+
+CONVENIENCE: tuple[str, ...] = ("projectViewer:", "projectEditor:")
+
+
+def convenience_members(bindings: Any) -> list[str]:
+    """projectViewer/projectEditor members in a bucket policy's bindings (owner,
+    4E: none may exist on the sealed buckets; projectOwner stays)."""
+    return sorted({m for b in bindings for m in b.get("members", ())
+                   if str(m).startswith(CONVENIENCE)})  # fmt: skip
 
 
 def holds(test: Callable[[list[str]], Any], permission: str) -> Callable[[], bool]:
@@ -228,6 +240,21 @@ def _checks(  # noqa: PLR0915 - one flat list of checks reads best
             creates("orchestrator", ab, f"governance/{probe}"),
         ),
     ]
+    # Sealed buckets carry no projectViewer/projectEditor binding (read with your
+    # own ADC: reading a bucket policy needs owner rights). False = FAIL.
+    from google.cloud import storage  # type: ignore[attr-defined]  # noqa: PLC0415
+
+    owner = storage.Client(project=project)
+
+    def clean(bucket: str) -> Callable[[], bool]:
+        def probe() -> bool:
+            pol = owner.bucket(bucket).get_iam_policy(requested_policy_version=3)
+            return not convenience_members(pol.bindings)
+
+        return probe
+
+    out += [Check("owner", f"no projectViewer/projectEditor binding on {b}", "allowed", clean(b))
+            for b in (lb, hb, headb)]  # fmt: skip
     if with_promotion:
         p_ = "promotion"
         out += [

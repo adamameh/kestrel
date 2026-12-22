@@ -324,6 +324,13 @@ after 20 deliveries they go to kestrel-trial-submissions-dead (alert email fires
 The governance audit chain is under governance/ in the audit-log bucket; checkpoint it with
 `uv run python scripts/audit_checkpoint.py --prefix governance/`.
 
+### Sealed bucket policies (ledger, holdout, audit-head)
+Terraform owns these bucket IAM policies authoritatively: projectOwner on the legacy
+owner roles plus the explicit grants; no projectViewer/projectEditor. A grant added by
+hand is removed at the next apply. Check:
+    gcloud storage buckets get-iam-policy gs://$P-kestrel-holdout
+    gcloud storage buckets describe gs://$P-kestrel-holdout --format="yaml(uniform_bucket_level_access,public_access_prevention)"
+
 ### New holdout data (later downloads)
 Never overwrite holdout objects (the retention policy refuses anyway). Rows dated
 after the last batch become a NEW batch: `batch-000N/` with its own split_manifest.json,

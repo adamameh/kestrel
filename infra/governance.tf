@@ -27,10 +27,21 @@ locals {
   governance_retention_seconds   = 365 * 24 * 60 * 60 # 365 days, NOT locked (before Phase 11)
   governance_soft_delete_seconds = 30 * 24 * 60 * 60  # 30 days
 
-  governance_bucket_access = {
-    "governance-ledger-creator" = { bucket = "ledger", sa = "governance", role = "roles/storage.objectCreator" }
-    "governance-ledger-viewer"  = { bucket = "ledger", sa = "governance", role = "roles/storage.objectViewer" }
-    "promotion-holdout-viewer"  = { bucket = "holdout", sa = "promotion", role = "roles/storage.objectViewer" }
+  # Sealed buckets: AUTHORITATIVE IAM policies (owner, 4E). Only these grants
+  # plus projectOwner on the legacy owner roles; Google's projectViewer and
+  # projectEditor convenience bindings are removed.
+  sealed_bucket_grants = {
+    ledger = {
+      "roles/storage.objectCreator" = ["governance"]
+      "roles/storage.objectViewer"  = ["governance"]
+    }
+    holdout = {
+      "roles/storage.objectViewer" = ["promotion"]
+    }
+    head = {
+      "roles/storage.objectUser"   = ["governance"]
+      "roles/storage.objectViewer" = ["orchestrator"]
+    }
   }
 
   research_identities = toset(["team-research", "svc-research"])
@@ -113,12 +124,74 @@ resource "google_storage_bucket" "holdout" {
   depends_on = [google_project_service.apis]
 }
 
-resource "google_storage_bucket_iam_member" "governance" {
-  for_each = local.governance_bucket_access
+locals {
+  sealed_buckets = {
+    ledger  = google_storage_bucket.governance_ledger.name
+    holdout = google_storage_bucket.holdout.name
+    head    = google_storage_bucket.audit_head.name
+  }
+}
 
-  bucket = each.value.bucket == "ledger" ? google_storage_bucket.governance_ledger.name : google_storage_bucket.holdout.name
-  role   = each.value.role
-  member = "serviceAccount:${google_service_account.sa[each.value.sa].email}"
+data "google_iam_policy" "sealed" {
+  for_each = local.sealed_bucket_grants
+
+  binding {
+    role    = "roles/storage.legacyBucketOwner"
+    members = ["projectOwner:${var.project_id}"]
+  }
+  binding {
+    role    = "roles/storage.legacyObjectOwner"
+    members = ["projectOwner:${var.project_id}"]
+  }
+
+  dynamic "binding" {
+    for_each = each.value
+    content {
+      role    = binding.key
+      members = [for sa in binding.value : "serviceAccount:${google_service_account.sa[sa].email}"]
+    }
+  }
+}
+
+resource "google_storage_bucket_iam_policy" "sealed" {
+  for_each = local.sealed_bucket_grants
+
+  bucket      = local.sealed_buckets[each.key]
+  policy_data = data.google_iam_policy.sealed[each.key].policy_data
+}
+
+# Migration (4E): the per-member grants on the sealed buckets are now part of the
+# authoritative policies. Forget them WITHOUT destroying (a destroy would revoke a
+# binding the policy just set). Audit-log grants keep their state under a new name.
+removed {
+  from = google_storage_bucket_iam_member.governance
+  lifecycle {
+    destroy = false
+  }
+}
+
+moved {
+  from = google_storage_bucket_iam_member.audit["orchestrator-creator"]
+  to   = google_storage_bucket_iam_member.audit_log["orchestrator-creator"]
+}
+moved {
+  from = google_storage_bucket_iam_member.audit["orchestrator-viewer"]
+  to   = google_storage_bucket_iam_member.audit_log["orchestrator-viewer"]
+}
+moved {
+  from = google_storage_bucket_iam_member.audit["governance-viewer"]
+  to   = google_storage_bucket_iam_member.audit_log["governance-viewer"]
+}
+moved {
+  from = google_storage_bucket_iam_member.audit["governance-creator"]
+  to   = google_storage_bucket_iam_member.audit_log["governance-creator"]
+}
+
+removed {
+  from = google_storage_bucket_iam_member.audit # the two audit-head instances left
+  lifecycle {
+    destroy = false
+  }
 }
 
 resource "google_storage_bucket_iam_member" "research_lake_reader" {

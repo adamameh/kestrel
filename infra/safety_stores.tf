@@ -34,8 +34,7 @@ locals {
     "orchestrator-viewer"  = { bucket = "log", sa = "orchestrator", role = "roles/storage.objectViewer", prefix = "" }
     "governance-viewer"    = { bucket = "log", sa = "governance", role = "roles/storage.objectViewer", prefix = "" }
     "governance-creator"   = { bucket = "log", sa = "governance", role = "roles/storage.objectCreator", prefix = "governance/" }
-    "governance-head-user" = { bucket = "head", sa = "governance", role = "roles/storage.objectUser", prefix = "" }
-    "orchestrator-head-ro" = { bucket = "head", sa = "orchestrator", role = "roles/storage.objectViewer", prefix = "" }
+    # audit-head grants live in the authoritative bucket policy (governance.tf, sealed).
   }
 }
 
@@ -125,10 +124,10 @@ resource "google_storage_bucket" "audit_head" {
   depends_on = [google_project_service.apis]
 }
 
-resource "google_storage_bucket_iam_member" "audit" {
+resource "google_storage_bucket_iam_member" "audit_log" {
   for_each = local.audit_bucket_access
 
-  bucket = each.value.bucket == "log" ? google_storage_bucket.audit_log.name : google_storage_bucket.audit_head.name
+  bucket = google_storage_bucket.audit_log.name
   role   = each.value.role
   member = "serviceAccount:${google_service_account.sa[each.value.sa].email}"
 
