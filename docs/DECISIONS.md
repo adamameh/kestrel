@@ -200,6 +200,9 @@ describes the `local` backend used by tests. Earlier "Phase 5" means 5A/5B.
 - 2026-12-22 Phase 5A.2 (owner): exclusion list for objective data faults only (`session_fault`: which bars exist, never prices), re-checked by governance, recorded with the owner's approval before the session is scored. Excluded forecasts count as missing, never deleted. The session after an excluded one is lost too (its return needs the broken close). Closes F48.
 - 2026-12-22 Phase 5A.2 (owner): in a holdout run, indicators warm up on research-lake bars dated before holdout_start (earlier and less sealed, so no leak), read without a holdout grant. Every indicator, not only garch_vol. A missing session is never bridged. Forward forecasts read only the forward lane and never warm up on holdout or research bars. Closes F45.
 - 2026-12-22 Phase 5A.2: the ladder reads only data/lake before 2025-06-18: sealed reader, no import of the forward lane or holdout grants (tests), and it refuses to start if data/lake holds any sealed row.
+- 2026-12-22 Phase 5A.2: the first real ladder run died in EGARCH's exp(). arch bounds neither alpha nor gamma and clamps its own recursion silently, so it can return huge values (alpha -43,982 on a synthetic -70% day) with beta below 1. EGARCH now runs in log variance with a hard clamp (volatility 100x above or below the fit window's), requires |beta| < 1, and rejects a fit that touches the clamp on its own window; a clamped forecast is a failure, never a value (revision 2).
+- 2026-12-22 Phase 5A.2: GARCH and GJR fits need non-negative weights, beta < 1 and persistence at most 1.001 (optimizer rounding); they are linear, so they cannot overflow. No fit in about 15,000 from the calibration's simulated worlds exceeded 1 by more than 0.00001, so the calibrated cutoffs still apply. HAR-RV is one linear step: no change needed.
+- 2026-12-22 Phase 5A.2: ladder failures (symbol, date, reason) are counted and the run goes on. A failed refit keeps the old parameters; a failed forecast is replaced by the model's own last good one and scored. Over 5% failed refits or 1% failed forecasts on any one symbol fails the step (limits set before any real result was seen).
 
 ## Open follow-ups
 
@@ -221,6 +224,7 @@ describes the `local` backend used by tests. Earlier "Phase 5" means 5A/5B.
 - F43 [Phase 5A.2] Cloud Run step: Terraform for the forecaster account, forecast topic and subscription, forward-data bucket, three jobs and a scheduler; the global kill switch must stop the forecast job; Slack posting. Owner runs it.
 - F44 [Phase 5A.2] The same-day SIP pull 20 minutes after the close has been tested only against a fake Alpaca. Confirm on the first real run.
 - F47 [Phase 5A.2] A crash between a ledger entry and its checkpoint closes the forecast ledger (by design). An owner-run repair command is needed before the official ledger starts.
+- F50 [Phase 5A.2] The ladder has no exclusion path, and the exclusion rule (`session_fault`) looks at which bars exist, never at prices, so it would not catch a bad print or an unadjusted split. If `ladder_diagnose` finds one, the owner decides the rule first; nothing is fixed silently.
 
 ### Phase 5B (strategy research agents)
 

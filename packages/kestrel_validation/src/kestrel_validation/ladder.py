@@ -4,7 +4,17 @@
 
 Walk-forward on pre-holdout sessions only (the sealed reader refuses the rest). Each
 forecast uses parameters fitted on the previous ``WINDOW`` sessions, refitted every
-``REFIT`` sessions. If a refit fails, the previous parameters stay and it is counted.
+``REFIT`` sessions.
+
+Failures never stop the run. Each is recorded (model, symbol, date, reason):
+* a failed refit keeps the previous parameters;
+* a failed forecast is replaced by the model's own last good one (before the first: the
+  window's mean variance, or 0.5), which was knowable at the time, and is scored as is.
+A challenger that fails more than ``MAX_FAILED_REFITS`` of its refits or
+``MAX_FAILED_FORECASTS`` of its forecasts on ANY symbol fails its step.
+
+Each finished model/symbol walk is saved in data/forecast_research/checkpoints and reused
+only for the same data, settings, libraries and code.
 
 Pass rule (owner, 2026-12-22): one-sided p < 0.05, pooled across symbols.
 * nested pairs: Clark-West, on squared error, against cutoffs calibrated by simulation
@@ -22,16 +32,20 @@ This is research evidence; the forward ledger is the test.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
+import os
 import sys
+import time
 from collections.abc import Callable, Mapping, Sequence
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Final
 
+import kestrel_models
 from kestrel_core.market_calendar import EXCHANGE_TZ, Session, SessionSpec
 from kestrel_lake.holdout import load_policy
 from kestrel_lake.reader import load_actions, load_bars, read_sessions
@@ -54,6 +68,8 @@ __all__ = ["DIRECTION", "VOLATILITY", "LadderReport", "Walk", "load_daily", "run
 ALPHA: Final = 0.05
 WINDOW: Final = 1000
 REFIT: Final = 21
+MAX_FAILED_REFITS: Final = 0.05  # share, per symbol; fixed before any real result was seen
+MAX_FAILED_FORECASTS: Final = 0.01
 VOLATILITY: Final = (
     ("rolling_std",), ("ewma",), ("garch11",), ("gjr_garch", "egarch"), ("har_rv",),
 )  # fmt: skip
@@ -70,6 +86,15 @@ SYMBOLS: Final = ("QQQ", "TLT", "GLD", "XLE")
 
 
 @dataclass(frozen=True)
+class Failure:
+    model: str
+    symbol: str
+    day: date  # the session the refit or forecast was for
+    stage: str  # "refit" or "forecast"
+    reason: str
+
+
+@dataclass(frozen=True)
 class Walk:
     """Out-of-sample forecasts of one model on one symbol."""
 
@@ -79,13 +104,24 @@ class Walk:
     refits: int
     failed_refits: int
     first_bic: float | None
+    failures: tuple[Failure, ...] = ()
+
+    def too_many_failures(self) -> str | None:
+        bad = sum(f.stage == "forecast" for f in self.failures)
+        if self.failed_refits > MAX_FAILED_REFITS * self.refits:
+            return f"{self.symbol}: {self.failed_refits} of {self.refits} refits failed"
+        if bad > MAX_FAILED_FORECASTS * len(self.forecasts):
+            return f"{self.symbol}: {bad} of {len(self.forecasts)} forecasts failed"
+        return None
 
 
 def walk(name: str, s: DailySeries, window: int = WINDOW, refit: int = REFIT) -> Walk:
     m = MODELS[name]
     if len(s) <= window:
         raise FitError(f"{s.symbol}: {len(s)} sessions, the window alone needs {window}")
-    fitted, out, refits, failed = None, [], 0, 0
+    fitted, refits = None, 0
+    out: list[float] = []
+    bad: list[Failure] = []
     bic: float | None = None
     for i in range(window, len(s)):
         past = s.slice(i - window, i)  # session i itself is never visible
@@ -93,22 +129,31 @@ def walk(name: str, s: DailySeries, window: int = WINDOW, refit: int = REFIT) ->
             refits += 1
             try:
                 fitted = m.fit(past)
-            except FitError:
-                failed += 1
-                if fitted is None:
-                    raise
+            except (ValueError, ArithmeticError) as exc:  # FitError is a ValueError
+                bad.append(Failure(name, s.symbol, s.days[i], "refit", _reason(exc)))
             if i == window and fitted is not None:
                 bic = fitted.params.get("bic")
-        assert fitted is not None  # noqa: S101 - set or raised above
-        out.append(m.forecast(fitted, past))
-    return Walk(name, s.symbol, tuple(out), refits, failed, bic)
+        try:
+            if fitted is None:
+                raise FitError("no parameters yet")
+            out.append(m.forecast(fitted, past))
+        except (ValueError, ArithmeticError) as exc:
+            bad.append(Failure(name, s.symbol, s.days[i], "forecast", _reason(exc)))
+            start = math.fsum(past.rv) / len(past) if m.kind == "variance" else 0.5
+            out.append(out[-1] if out else start)
+    failed = sum(f.stage == "refit" for f in bad)
+    return Walk(name, s.symbol, tuple(out), refits, failed, bic, tuple(bad))
+
+
+def _reason(exc: Exception) -> str:
+    return str(exc) if isinstance(exc, FitError) else f"{type(exc).__name__}: {exc}"
 
 
 @dataclass(frozen=True)
 class Step:
     incumbent: str
     challenger: str
-    decided_by: TestResult | None  # None: screened out by BIC
+    decided_by: TestResult | None  # None: screened out by BIC or by its failures
     passed: bool
     note: str = ""
     p_calibrated: float | None = None  # nested pairs: the p-value the decision used
@@ -127,6 +172,7 @@ class LadderReport:
     failed_refits: dict[str, int]
     data_hashes: dict[str, str]
     cutoffs: str  # sha256 of the calibrated cutoffs used
+    failures: list[Failure] = field(default_factory=list)
     libraries: dict[str, str] = field(default_factory=library_versions)
 
     def to_json(self) -> dict[str, Any]:
@@ -192,7 +238,10 @@ def judge(  # noqa: PLR0913 - keyword-only settings
     for rung in rungs[1:]:
         tests: list[tuple[str, TestResult, float]] = []
         for c in rung:
-            if _screened(walks[survivor], walks[c]):
+            why = next(filter(None, (w.too_many_failures() for w in walks[c])), None)
+            if why:
+                steps.append(Step(survivor, c, None, passed=False, note=f"failures: {why}"))
+            elif _screened(walks[survivor], walks[c]):
                 steps.append(Step(survivor, c, None, passed=False, note="worse BIC everywhere"))
             elif (survivor, c) in NESTED:
                 cw = clark_west(y, f[survivor], f[c])
@@ -215,27 +264,95 @@ def judge(  # noqa: PLR0913 - keyword-only settings
         steps=steps, survivor=survivor,
         failed_refits={m: sum(w.failed_refits for w in ws) for m, ws in walks.items()},
         data_hashes={s.symbol: s.data_hash() for s in series}, cutoffs=cut.sha256(),
+        failures=[f for ws in walks.values() for w in ws for f in w.failures],
     )  # fmt: skip
 
 
-def _walk_task(t: tuple[str, DailySeries, int, int]) -> Walk:
-    return walk(*t)
+# ------------------------------------------------------------------ checkpoints
+def _checkpoint(root: Path, name: str, s: DailySeries, window: int, refit: int) -> Path:
+    """The file name hashes everything the walk depends on, code included."""
+    m = MODELS[name]
+    code = hashlib.sha256()
+    for p in (*sorted(Path(kestrel_models.__file__).parent.glob("*.py")), Path(__file__)):
+        code.update(p.read_bytes())
+    key = json.dumps([m.name, m.revision, m.hyper, s.data_hash(), window, refit,
+                      library_versions(), code.hexdigest()], sort_keys=True)  # fmt: skip
+    return root / f"{name}-{s.symbol}-{hashlib.sha256(key.encode()).hexdigest()[:24]}.json"
+
+
+def _read_walk(path: Path) -> Walk | None:
+    """None (compute it again) for a missing, torn or altered file."""
+    try:
+        d = json.loads(path.read_text())
+        body = d["walk"]
+        if d["sha256"] != hashlib.sha256(json.dumps(body).encode()).hexdigest():
+            return None
+        bad = tuple(Failure(**{**f, "day": date.fromisoformat(f["day"])})
+                    for f in body["failures"])  # fmt: skip
+        return Walk(**{**body, "forecasts": tuple(body["forecasts"]), "failures": bad})
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _write_walk(path: Path, w: Walk) -> None:
+    body = json.loads(json.dumps(asdict(w), default=str))
+    sha = hashlib.sha256(json.dumps(body).encode()).hexdigest()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(f".{os.getpid()}.tmp")
+    tmp.write_text(json.dumps({"sha256": sha, "walk": body}))
+    tmp.replace(path)  # whole or not at all
+
+
+_Task = tuple[str, DailySeries, int, int, Path | None]
+
+
+def _walk_task(t: _Task) -> tuple[Walk, float | None]:
+    """The walk and its seconds (None: taken from a checkpoint)."""
+    name, s, window, refit, root = t
+    t0 = time.monotonic()
+    path = _checkpoint(root, name, s, window, refit) if root else None
+    saved = _read_walk(path) if path else None
+    if saved is not None:
+        return saved, None
+    w = walk(name, s, window, refit)
+    if path:
+        _write_walk(path, w)
+    return w, time.monotonic() - t0
+
+
+def _progress(i: int, n: int, w: Walk, took: float | None) -> None:
+    bad = len(w.failures) - w.failed_refits
+    how = "from checkpoint" if took is None else f"{took:.0f}s"
+    sys.stdout.write(f"[{i}/{n}] {w.model} {w.symbol}: {len(w.forecasts)} forecasts, failed "
+                     f"{w.failed_refits}/{w.refits} refits, {bad} forecasts, {how}\n")  # fmt: skip
+    sys.stdout.flush()
 
 
 def run_ladder(  # noqa: PLR0913 - keyword-only settings
     rungs: Sequence[Sequence[str]], series: Sequence[DailySeries], *,
     window: int = WINDOW, refit: int = REFIT, jobs: int = 1,
-    cutoffs: LadderCutoffs | None = None,
+    cutoffs: LadderCutoffs | None = None, checkpoints: Path | None = None,
+    progress: bool = False,
 ) -> LadderReport:  # fmt: skip
     names = [m for r in rungs for m in r]
-    tasks = [(m, s, window, refit) for m in names for s in series]
+    tasks: list[_Task] = [(m, s, window, refit, checkpoints) for m in names for s in series]
+    done: dict[int, Walk] = {}
+
+    def finished(i: int, res: tuple[Walk, float | None]) -> None:
+        done[i] = res[0]
+        if progress:
+            _progress(len(done), len(tasks), *res)
+
     if jobs > 1:
         with ProcessPoolExecutor(jobs) as ex:
-            done = list(ex.map(_walk_task, tasks))
+            waiting = {ex.submit(_walk_task, t): i for i, t in enumerate(tasks)}
+            for fut in as_completed(waiting):
+                finished(waiting[fut], fut.result())
     else:
-        done = [_walk_task(t) for t in tasks]
+        for i, t in enumerate(tasks):
+            finished(i, _walk_task(t))
     k = len(series)
-    walks = {m: done[i * k : (i + 1) * k] for i, m in enumerate(names)}
+    walks = {m: [done[i * k + j] for j in range(k)] for i, m in enumerate(names)}
     return judge(rungs, walks, series, window=window, refit=refit, cutoffs=cutoffs)
 
 
@@ -255,21 +372,28 @@ def load_daily(symbol: str, root: Path = RESEARCH_LAKE) -> DailySeries:
     return daily_series(symbol, bars, load_actions(root, [symbol]), sessions)
 
 
+def refuse_sealed_rows() -> None:
+    leaked = post_holdout_files(RESEARCH_LAKE, load_policy().holdout_start)
+    if leaked:
+        raise SystemExit(f"REFUSED: the research lake holds sealed rows: {leaked[:3]}")
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Walk-forward model ladder on pre-holdout data.")
     ap.add_argument("--jobs", type=int, default=4)
     args = ap.parse_args(argv)
     load_cutoffs()  # refuse before the slow part, not after it
-    leaked = post_holdout_files(RESEARCH_LAKE, load_policy().holdout_start)
-    if leaked:
-        raise SystemExit(f"REFUSED: the research lake holds sealed rows: {leaked[:3]}")
+    refuse_sealed_rows()
+    sys.stdout.write("loading bars (no output until all four symbols are in)\n")
+    sys.stdout.flush()
     with ProcessPoolExecutor(args.jobs) as ex:
         series = list(ex.map(load_daily, SYMBOLS))
     sys.stdout.write(f"data: {RESEARCH_LAKE}, {series[0].days[0]}..{series[0].days[-1]}\n")
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     for rungs in (VOLATILITY, DIRECTION):
-        rep = run_ladder(rungs, series, jobs=args.jobs)
+        rep = run_ladder(rungs, series, jobs=args.jobs, checkpoints=OUT_DIR / "checkpoints",
+                         progress=True)  # fmt: skip
         path = OUT_DIR / f"ladder-{rep.kind}-{stamp}.json"
         path.write_text(json.dumps(rep.to_json(), indent=1) + "\n")
         out = [f"{rep.kind}: {rep.first_day}..{rep.last_day}, survivor {rep.survivor} ({path})"]
@@ -283,6 +407,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 why += f", calibrated p<={st.p_calibrated:.4g}"
             verdict = "PASS" if st.passed else "fail"
             out.append(f"  {st.incumbent} -> {st.challenger}: {verdict} ({why})")
+        out += [f"  FAILED {f.stage} {f.model} {f.symbol} {f.day}: {f.reason}"
+                for f in rep.failures[:20]]  # fmt: skip
+        if len(rep.failures) > 20:
+            out.append(f"  ... {len(rep.failures)} failures in all, listed in the report")
         sys.stdout.write("\n".join(out) + "\n")
     return 0
 

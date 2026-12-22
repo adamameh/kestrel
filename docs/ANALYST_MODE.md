@@ -35,6 +35,8 @@ scoring are deterministic code. Agents propose; governance tests and decides.
   is a new version. Only references and ladder winners enter the forward ledger.
 - Nested ladder pairs must beat cutoffs calibrated by simulation to a false-pass rate of 5% or
   less (`config/governance/ladder_cutoffs.json`); no file, no pass.
+- A model that fails is counted, never hidden: over 5% failed refits or 1% failed forecasts on
+  any one symbol fails its ladder step.
 
 ## Placement
 - An Analyst sub-team inside Research, on the existing agent runtime: permissions, per-agent

@@ -152,6 +152,9 @@ No orders, LLM, Slack posts or cloud writes. `run` reads the `alpaca-data-*` key
 ```sh
 export KESTREL_MODE=paper KESTREL_GCP_PROJECT_ID=kestrel-agent-518402
 uv run python -m kestrel_validation.ladder      # pre-holdout data; reports in data/forecast_research/
+# After a crash run it again: finished walks are reused from data/forecast_research/checkpoints/.
+# Read-only: where EGARCH's old arithmetic first overflowed, and whether the data looks faulty:
+#   uv run python -m kestrel_validation.ladder_diagnose
 # Only if the ladder's window, refit or data length changes (simulation, about an hour):
 #   uv run python -m kestrel_validation.ladder_calibration
 #   uv run python -m kestrel_validation.ladder_calibration --small garch11 --reps 500 --margin 2 --phase 2

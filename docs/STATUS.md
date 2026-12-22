@@ -26,7 +26,9 @@ run the ladder on real data. Trading is paper only. Nothing is deployed and noth
 ## 5A.2: tested, not tested, risks
 - Tested offline: point-in-time inputs, lock edges, tampering, known answers, and the whole job
   against a fake Alpaca.
-- NOT tested: the ladder on real data, a real same-day download, Pub/Sub transport for
+- The first real ladder run crashed in EGARCH; fixed on synthetic data, the real cause is unknown
+  until the owner runs `ladder_diagnose` (F50 if it is a data fault).
+- NOT tested: a complete ladder on real data, a real same-day download, Pub/Sub transport for
   forecasts, anything on Cloud Run.
 - Risks: band and vol forecasts start around late January 2027; the forward test finds only
   large edges (next table). "Not proven" at day 250 does not mean "no edge".
