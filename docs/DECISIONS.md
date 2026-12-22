@@ -263,3 +263,4 @@ One line per non-obvious decision. Newest last.
 
 - [Pre-Phase-5] Audit-head checkpoints become append-only objects (one per checkpoint, create-only, newest wins after verification) with a retention policy on the audit-head bucket; today governance holds objectUser there and a checkpoint can be overwritten or deleted (infra review, pre-existing).
 - 2026-12-22 Phase 4E (owner): ledger, holdout and audit-head buckets get AUTHORITATIVE IAM policies (google_storage_bucket_iam_policy): projectOwner on legacyBucketOwner/legacyObjectOwner plus the explicit SA grants; Google's projectViewer/projectEditor convenience bindings removed. Migration uses removed{destroy=false}/moved blocks so no binding is revoked mid-apply (Terraform >= 1.7). Wall test asserts no convenience member on those buckets.
+- 2026-12-22 Phase 4E steps 0-6 done 2026-12-22; steps 7-9 (research lake read + wall test) scheduled after 2026-12-29 once soft-deleted holdout objects expire.

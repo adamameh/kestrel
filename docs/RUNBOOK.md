@@ -272,6 +272,7 @@ never apply a plan that replaces Firestore). Fix, owner only:
 
 ## Phase 4E: move the holdout behind IAM (owner runs every step, in order)
 P=kestrel-agent-518402. Research identities get NO lake read until step 7.
+STATUS: Phase 4E steps 0-6 done 2026-12-22; steps 7-9 (research lake read + wall test) scheduled after 2026-12-29 once soft-deleted holdout objects expire.
 0. infra/terraform.tfvars (gitignored): add `owner_member = "user:<your email>"` (used only
    while wall_test = true) and `alert_email = "<your email>"` (governance alerts). Then
    `cd infra && terraform plan -out=tfplan` (review), `terraform apply tfplan`.
