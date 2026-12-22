@@ -122,15 +122,22 @@ def gate_dsr(report: DsrReport, cfg: GateConfig) -> GateResult:
               global_dsr=report.global_.dsr)  # fmt: skip
 
 
-def gate_pbo(matrix: ReturnMatrix, cfg: GateConfig) -> GateResult:
+def gate_pbo(matrix: ReturnMatrix, cfg: GateConfig, candidate: str | None = None) -> GateResult:
     """PBO over every spec the family ran, re-run on the candidate's window (owner:
-    research cannot pick the set; fewer than ``pbo_min_variants`` = CANNOT_EVALUATE)."""
+    research cannot pick the set; fewer than ``pbo_min_variants`` = CANNOT_EVALUATE).
+    Reviewer (4D): a replay with no variance (no trades, or flat) is filler that
+    makes the candidate look best for free; it is left out and not counted."""
+    flat = sorted(k for k, r in matrix.items()
+                  if k != candidate and (len(set(r)) <= 1))  # fmt: skip
+    matrix = {k: r for k, r in matrix.items() if k not in flat}
     if len(matrix) < cfg.pbo_min_variants:
         return _r("pbo", CE, threshold=cfg.pbo_max, n_variants=len(matrix),
-                  detail=f"{len(matrix)} family variants < {cfg.pbo_min_variants}")  # fmt: skip
+                  n_flat_excluded=len(flat),
+                  detail=f"{len(matrix)} family variants < {cfg.pbo_min_variants}"
+                         f" ({len(flat)} flat replays excluded)")  # fmt: skip
     res = pbo(matrix, n_blocks=cfg.pbo_blocks)
     return _r("pbo", PASS if res.pbo <= cfg.pbo_max else FAIL, res.pbo, cfg.pbo_max,
-              n_variants=res.n_variants, n_blocks=res.n_blocks,
+              n_variants=res.n_variants, n_blocks=res.n_blocks, n_flat_excluded=len(flat),
               dropped_sessions=res.dropped_sessions,
               variants=list[JsonValue](sorted(matrix)))  # fmt: skip
 

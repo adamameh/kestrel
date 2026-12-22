@@ -324,12 +324,23 @@ def build_exit_alert(  # noqa: PLR0913 - keyword-only deps
     spec_hash: str | None = None,
     run_config_hash: str | None = None,
 ) -> TradeAlert:
-    """Exits are never blocked: kill switches never stop risk reduction."""
+    """Exits are never blocked: kill switches never stop risk reduction.
+
+    Reviewer (4D, rule 8): an exit is never downgraded by the gates. A revoked pass
+    or a changed spec/run config must not leave a PAPER_AUTO position without its
+    automatic exit; the gate result is only noted. (The executor requests PAPER_AUTO
+    exits only for positions it holds; revocation also has to flatten: Phase 8.)"""
     now = clock.now()
     if sig.signal_ts > now:
         raise ValueError("signal_ts is in the future: lookahead bug upstream")
-    mode, downgrade = resolve_exec_mode(
+    gate_mode, gate_note = resolve_exec_mode(
         sig.strategy_id, requested_mode, gates, spec_hash, run_config_hash
+    )
+    mode = requested_mode
+    downgrade = (
+        None
+        if gate_mode is requested_mode or gate_note is None
+        else f"exit stays {requested_mode.value} (risk reduction); gate: {gate_note}"
     )
     side = OrderSide.SELL if sig.direction is Direction.LONG else OrderSide.BUY
     fill = (

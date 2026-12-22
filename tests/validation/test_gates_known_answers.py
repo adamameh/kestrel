@@ -134,7 +134,11 @@ def test_planted_robust_edge_passes_then_paper_auto_needs_the_owner(  # noqa: PL
     assert reg.key_count("fam-planted") == 25
     # PBO re-ran EVERY spec the family recorded (grid, candidate, perturbations).
     pbo_g = next(x for x in ev.in_sample if x.name == "pbo")
-    assert pbo_g.inputs["n_variants"] == 25
+    # (flat replays, i.e. specs that never trade on this window, are excluded)
+    n_flat = pbo_g.inputs["n_flat_excluded"]
+    assert isinstance(n_flat, int)
+    assert pbo_g.inputs["n_variants"] == 25 - n_flat
+    assert pbo_g.inputs["n_variants"] >= 8
     assert dsr.threshold == 0.95
     assert ev.config is not None
     assert ev.config["approved_by"] == "owner"

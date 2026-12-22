@@ -248,3 +248,114 @@ def test_an_approval_used_within_thirty_days_works(monkeypatch: pytest.MonkeyPat
 
 def test_owner_config_sets_thirty_day_expiry() -> None:
     assert _cfg().paper_auto_approval_max_days == 30
+
+
+# ---- Reviewer findings on e953adf --------------------------------------------
+
+
+def test_a_perturbation_variant_cannot_be_the_candidate() -> None:
+    """Promoting the best of a sweep would hide the selection inside the parent's
+    DSR cluster; the variant must be proposed as a new spec (its own trial)."""
+    reg, _ = registry()
+    register(reg, "fam")
+    w = _world()
+    parent, v = _variant()
+    w.trial(parent)
+    out = w.trial(v, perturbation_of=parent.spec_hash())
+    with pytest.raises(GateRefusedError, match="perturbation variant"):
+        promotion.evaluate_candidate(actor="research-lead", trial_seq=out.entry.seq,
+                                     trial_hash=out.entry.hash)  # fmt: skip
+    store = _governance_gate_store()
+    assert store.entries() == []
+    refused = [e for e in store.audit_log.entries() if e.outcome.startswith("refused")]
+    assert len(refused) == 1
+
+
+def test_no_perturbation_chains() -> None:
+    """A spec once recorded as a variant cannot later act as a parent, even after
+    it is re-proposed (hill-climbing would otherwise get each hop's sweep free)."""
+    reg, _ = registry()
+    register(reg, "fam")
+    w = _world()
+    parent, v = _variant()
+    w.trial(parent)
+    w.trial(v, perturbation_of=parent.spec_hash())
+    w.trial(v, stress=2)  # re-proposed on its own
+    grandchild = next(p.spec for p in perturbations(v) if p.spec is not None)
+    with pytest.raises(RegistryRefusedError, match="itself recorded as a perturbation"):
+        w.trial(grandchild, perturbation_of=v.spec_hash())
+
+
+def _forged_perturbation(reg: object, body: object, fragile: bool) -> None:
+    from kestrel_validation.trials import RobustnessBody, TrialBody  # noqa: PLC0415
+
+    assert isinstance(body, TrialBody)
+    reg.record_robustness(actor="research-lead", body=RobustnessBody.model_validate({  # type: ignore[attr-defined]
+        "family_id": body.family_id, "strategy_id": body.strategy_id,
+        "spec_hash": body.spec_hash, "data_hash": body.data_hash,
+        "cost_hash": body.cost_hash, "run_hash": body.key[3], "test": "perturbation",
+        "params": {"cliff_threshold": 0.5}, "status": "ok",
+        "summary": {"fragile": fragile}, "result_sha256": "e" * 64,
+    }))  # fmt: skip
+
+
+def test_a_forged_perturbation_summary_is_not_a_pass() -> None:
+    """Reviewer (4D): the perturbation gate recomputes the verdict from the variant
+    trials in the ledger; a summary with no (or disagreeing) trials never passes."""
+    from kestrel_validation.trials import TrialBody  # noqa: PLC0415
+
+    reg, _ = registry()
+    register(reg, "fam")
+    parent, _ = _variant()
+    out = _world().trial(parent)
+    body = TrialBody.model_validate(out.entry.body)
+    _forged_perturbation(reg, body, fragile=False)
+    g = promotion._perturbation_gate(reg, parent, body, _cfg())
+    assert g.status is Status.CANNOT_EVALUATE
+    assert "disagrees" in (g.detail or "")
+
+
+def test_honest_sweep_agrees_with_the_ledger() -> None:
+    from kestrel_validation.trials import TrialBody  # noqa: PLC0415
+
+    reg, _ = registry()
+    register(reg, "fam")
+    w = _world()
+    parent, _ = _variant()
+    body = TrialBody.model_validate(w.trial(parent).entry.body)
+    for p in perturbations(parent):
+        if p.spec is not None:
+            w.trial(p.spec, perturbation_of=parent.spec_hash())
+    rob_fragile = promotion._ledger_fragile(reg, parent, body, 0.5)
+    assert rob_fragile is not None
+    _forged_perturbation(reg, body, fragile=rob_fragile)
+    g = promotion._perturbation_gate(reg, parent, body, _cfg())
+    assert g.status is (Status.FAIL if rob_fragile else Status.PASS)
+
+
+def test_flat_replays_do_not_count_toward_the_pbo_floor() -> None:
+    rets = tuple(0.001 * ((i % 7) - 3) for i in range(40))
+    real = {f"{i:064x}": tuple(r + 0.0001 * i for r in rets) for i in range(6)}
+    flat = {f"{100 + i:064x}": (0.0,) * 40 for i in range(4)}
+    g = gc.gate_pbo({**real, **flat}, _cfg(), candidate=f"{0:064x}")
+    assert g.status is Status.CANNOT_EVALUATE
+    assert g.inputs["n_flat_excluded"] == 4
+
+
+def test_a_variant_whose_universe_is_not_in_the_lake_blocks_pbo() -> None:
+    reg, _ = registry()
+    register(reg, "fam")
+    w = _world()
+    parent, _ = _variant()
+    from kestrel_validation.trials import TrialBody  # noqa: PLC0415
+
+    body = TrialBody.model_validate(w.trial(parent).entry.body)
+    w.trial(window_spec(1, 9, family_id="fam", strategy_id="other"))
+
+    class _NoLake:
+        def bars_for(self, symbols: object) -> dict[str, list[object]]:
+            return {s: [] for s in symbols}  # type: ignore[attr-defined]
+
+    with pytest.raises(ValueError, match="not in the lake"):
+        promotion._variants(reg=reg, body=body, inp=_NoLake(), sessions=(),  # type: ignore[arg-type]
+                            candidate_returns=())  # fmt: skip

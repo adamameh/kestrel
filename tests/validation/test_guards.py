@@ -234,3 +234,18 @@ def test_gate_thresholds_are_read_only_from_governance_config() -> None:
             continue
         assert "GateConfig(" not in p.read_text(), _rel(p)
         assert "GateConfig.model_validate" not in p.read_text(), _rel(p)
+
+
+def test_only_the_robustness_path_writes_evidence_or_claims_a_parent() -> None:
+    """Reviewer (4D): the gates judge robustness records and perturbation clusters,
+    so only the harness/robustness code may write them (rule 12). promotion.py and
+    trials.py read ``perturbation_of``; nothing else may name it."""
+    writers = {VALIDATION / "robustness.py", HARNESS, TRIALS}
+    scripts = sorted((ROOT / "scripts").rglob("*.py"))
+    assert scripts
+    for p in [*_files(), *scripts]:
+        _, _, used = _names(p)
+        if p not in writers:
+            assert "record_robustness" not in used, _rel(p)
+        if p not in writers | {PROMOTION}:
+            assert "perturbation_of" not in used, _rel(p)

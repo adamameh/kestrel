@@ -325,3 +325,19 @@ def test_exit_uses_its_own_time_not_the_entrys(clock: FakeClock) -> None:
     a = build_exit_alert(exit_signal(signal_ts=exit_sig_ts), clock=clock)
     assert a.ts == clock.now()
     assert a.alert_id == "fixture-orb:qqq:20261221t191100z:exit"
+
+
+def test_exit_is_never_downgraded_by_the_gates(clock: FakeClock) -> None:
+    """Reviewer (4D, rule 8): after a revocation or a run-config change, an open
+    PAPER_AUTO position still gets its automatic exit; the gate result is noted."""
+    for rec in (_rec(passed=False), _rec(run="f" * 64), None):
+        a = build_exit_alert(exit_signal(), clock=clock, requested_mode=ExecMode.PAPER_AUTO,
+                             gates=Gates(rec), spec_hash=SPEC,
+                             run_config_hash=RUN)  # fmt: skip
+        assert a.exec_mode is ExecMode.PAPER_AUTO
+        assert a.fill.state is FillState.PAPER_PENDING
+        assert a.notes
+        assert "risk reduction" in a.notes[0]
+    a = build_exit_alert(exit_signal(), clock=clock, gates=Gates(_rec()), spec_hash=SPEC,
+                         run_config_hash=RUN)  # fmt: skip
+    assert a.exec_mode is ExecMode.ALERT_ONLY  # never upgraded either

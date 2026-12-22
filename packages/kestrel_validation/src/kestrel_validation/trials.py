@@ -749,6 +749,11 @@ def _check_parent(cur: Sequence[LedgerEntry], body: TrialBody) -> None:
     )  # fmt: skip
     if parent is None:
         raise RegistryRefusedError("claimed parent is not an ok proposed trial on the same run")
+    if any(e.kind == "trial" and _trial_key(e.body) == parent.key
+           and e.body.get("perturbation_of") is not None for e in cur):  # fmt: skip
+        # Reviewer (4D): no chains. A spec that was ever a variant cannot become a
+        # parent, so hill-climbing by re-proposing the best neighbour gains nothing.
+        raise RegistryRefusedError("claimed parent was itself recorded as a perturbation variant")
     spec = StrategySpec.model_validate(parent.spec)
     hashes = {v.spec.spec_hash() for v in perturbations(spec) if v.spec is not None}
     if body.spec_hash not in hashes:

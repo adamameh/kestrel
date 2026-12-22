@@ -78,6 +78,7 @@ from kestrel_validation.harness import (
     replay_trial,
     variant_returns,
 )
+from kestrel_validation.perturb import PerturbationRow, perturbations, summarize
 from kestrel_validation.regimes import RegimeConfig, load_regimes
 from kestrel_validation.trials import (
     HoldoutReadBody,
@@ -239,6 +240,11 @@ def _candidate(reg: TrialRegistry, seq: int, h: str) -> tuple[LedgerEntry, Trial
     body = TrialBody.model_validate(e.body)
     if body.status != "ok" or body.stress != 1 or body.metrics is None:
         raise GateRefusedError("a candidate is an ok stress-1 trial with metrics")
+    if any(t.key == body.key and t.perturbation_of is not None
+           for t in reg.trials(body.family_id)):  # fmt: skip
+        # Reviewer (4D): a variant shares its parent's DSR cluster, so promoting the
+        # best of a sweep would hide that selection. Propose it as a new spec instead.
+        raise GateRefusedError("candidate was recorded as a perturbation variant")
     return e, body
 
 
@@ -248,6 +254,53 @@ def _rob(reg: TrialRegistry, body: TrialBody, test: str) -> RobustnessBody | Non
             if r.trial_key == body.key and r.test == test]  # fmt: skip
     ok = [r for r in runs if r.status == "ok"]
     return ok[-1] if ok else (runs[-1] if runs else None)
+
+
+def _ledger_fragile(
+    reg: TrialRegistry, spec: StrategySpec, body: TrialBody, cliff: object
+) -> bool | None:
+    """Reviewer (4D): recompute the perturbation verdict from the variant TRIALS in
+    the ledger (each run through run_trial), instead of trusting the recorded
+    summary. A missing variant = incomplete sweep (None)."""
+    if not isinstance(cliff, float | int) or isinstance(cliff, bool):
+        return None
+    trials = [t for t in reg.trials(body.family_id)
+              if t.stress == 1 and t.perturbation_of == body.spec_hash
+              and t.key[1:] == body.key[1:]]  # fmt: skip
+    rows = []
+    for v in perturbations(spec):
+        if v.spec is None:
+            rows.append(PerturbationRow(v.param, v.step, v.base_value, v.new_value, "skipped"))
+            continue
+        got = [t for t in trials if t.spec_hash == v.spec.spec_hash()]
+        if not got:
+            rows.append(PerturbationRow(v.param, v.step, v.base_value, v.new_value, "refused"))
+            continue
+        t = got[-1]
+        if t.status != "ok" or t.metrics is None:
+            rows.append(PerturbationRow(v.param, v.step, v.base_value, v.new_value, "error"))
+            continue
+        rows.append(PerturbationRow(v.param, v.step, v.base_value, v.new_value, "ok",
+                                    sharpe=t.metrics.sharpe))  # fmt: skip
+    base = body.metrics.sharpe if body.metrics is not None else None
+    return summarize(base, rows, float(cliff)).fragile
+
+
+def _perturbation_gate(
+    reg: TrialRegistry, spec: StrategySpec, body: TrialBody, cfg: GateConfig
+) -> GateResult:
+    rob = _rob(reg, body, "perturbation")
+    g = gc.gate_perturbation(rob, cfg)
+    if g.status is Status.CANNOT_EVALUATE or rob is None:
+        return g
+    ledger = _ledger_fragile(reg, spec, body, rob.params.get("cliff_threshold"))
+    if ledger is None or ledger != rob.summary.get("fragile"):
+        return g.model_copy(update={
+            "status": Status.CANNOT_EVALUATE,
+            "detail": f"recorded summary (fragile={rob.summary.get('fragile')}) disagrees "
+                      f"with the variant trials in the ledger (fragile={ledger})",
+        })  # fmt: skip
+    return g
 
 
 def _stressed(reg: TrialRegistry, body: TrialBody, stress: int) -> TrialBody | None:
@@ -269,8 +322,13 @@ def _variants(
         if t.status != "ok" or t.spec_hash in out:
             continue
         spec = StrategySpec.model_validate(t.spec)
+        bars = inp.bars_for(spec.universe)
+        if missing := sorted(s for s, b in bars.items() if not b):
+            # Reviewer (4D): a variant recorded on research-supplied bars for symbols
+            # the lake lacks would replay as flat filler.
+            raise ValueError(f"variant {t.spec_hash[:12]} universe not in the lake: {missing}")
         out[t.spec_hash] = variant_returns(
-            spec=spec, bars_1m=inp.bars_for(spec.universe),
+            spec=spec, bars_1m=bars,
             actions=load_actions(LAKE_ROOT, spec.universe), calendar=inp.calendar,
             costs=inp.costs, config=inp.config, sessions=sessions, git_sha=body.git_sha,
         )  # fmt: skip
@@ -359,7 +417,7 @@ def _in_sample(  # noqa: PLR0913 - keyword-only; one call site
         gc.guarded("dsr", lambda: gc.gate_dsr(dsr_for(spec, returns), cfg)),
         gc.guarded("pbo", lambda: gc.gate_pbo(_variants(
             reg=reg, body=body, inp=inp, sessions=sessions, candidate_returns=returns,
-        ), cfg)),
+        ), cfg, candidate=body.spec_hash)),
         gc.guarded("cost_stress", lambda: gc.gate_cost(
             _stressed(reg, body, cfg.cost_stress), inp.config.starting_equity, cfg)),
         gc.guarded("independent_trades", lambda: gc.gate_independent_trades(
@@ -371,8 +429,7 @@ def _in_sample(  # noqa: PLR0913 - keyword-only; one call site
         gc.guarded("random_entry_nulls", lambda: gc.gate_nulls(
             null(), sr if sr is not None else math.nan, cfg)),
         gc.guarded("null_drop_rate", lambda: gc.gate_null_drop_rate(null(), cfg)),
-        gc.guarded("perturbation", lambda: gc.gate_perturbation(
-            _rob(reg, body, "perturbation"), cfg)),
+        gc.guarded("perturbation", lambda: _perturbation_gate(reg, spec, body, cfg)),
         gc.guarded("regimes", lambda: gc.gate_regimes(
             _rob(reg, body, "regimes"), regimes_cfg(), cfg)),
         gc.guarded("correlation", lambda: gc.gate_correlation(
