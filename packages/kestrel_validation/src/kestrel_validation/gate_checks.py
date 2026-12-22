@@ -122,11 +122,19 @@ def gate_dsr(report: DsrReport, cfg: GateConfig) -> GateResult:
               global_dsr=report.global_.dsr)  # fmt: skip
 
 
-def gate_pbo(matrix: ReturnMatrix, cfg: GateConfig, candidate: str | None = None) -> GateResult:
+def gate_pbo(
+    matrix: ReturnMatrix,
+    cfg: GateConfig,
+    candidate: str | None = None,
+    proposed: frozenset[str] = frozenset(),
+) -> GateResult:
     """PBO over every spec the family ran, re-run on the candidate's window (owner:
     research cannot pick the set; fewer than ``pbo_min_variants`` = CANNOT_EVALUATE).
     Reviewer (4D): a replay with no variance (no trades, or flat) is filler that
-    makes the candidate look best for free; it is left out and not counted."""
+    makes the candidate look best for free; it is left out and not counted.
+    Owner (4D): at least ``pbo_min_proposed`` of the counted variants must be
+    independently proposed specs (never recorded as a perturbation variant), so a
+    family cannot reach the floor with one idea and its sweep."""
     flat = sorted(k for k, r in matrix.items()
                   if k != candidate and (len(set(r)) <= 1))  # fmt: skip
     matrix = {k: r for k, r in matrix.items() if k not in flat}
@@ -135,9 +143,16 @@ def gate_pbo(matrix: ReturnMatrix, cfg: GateConfig, candidate: str | None = None
                   n_flat_excluded=len(flat),
                   detail=f"{len(matrix)} family variants < {cfg.pbo_min_variants}"
                          f" ({len(flat)} flat replays excluded)")  # fmt: skip
+    n_prop = len(proposed & matrix.keys())
+    if n_prop < cfg.pbo_min_proposed:
+        return _r("pbo", CE, threshold=cfg.pbo_max, n_variants=len(matrix),
+                  n_proposed=n_prop, n_flat_excluded=len(flat),
+                  detail=f"{n_prop} independently proposed specs < "
+                         f"{cfg.pbo_min_proposed}")  # fmt: skip
     res = pbo(matrix, n_blocks=cfg.pbo_blocks)
     return _r("pbo", PASS if res.pbo <= cfg.pbo_max else FAIL, res.pbo, cfg.pbo_max,
               n_variants=res.n_variants, n_blocks=res.n_blocks, n_flat_excluded=len(flat),
+              n_proposed=n_prop,
               dropped_sessions=res.dropped_sessions,
               variants=list[JsonValue](sorted(matrix)))  # fmt: skip
 

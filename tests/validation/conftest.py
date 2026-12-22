@@ -34,7 +34,8 @@ def governance_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 # pinned in test_gates_ledger.py; these are scaled to the small synthetic worlds:
 # fewer trades, nulls, paths and common sessions, the same rules otherwise.
 TEST_GATES = {
-    "dsr_min": 0.95, "pbo_max": 0.20, "pbo_blocks": 10, "pbo_min_variants": 8, "cost_stress": 2,
+    "dsr_min": 0.95, "pbo_max": 0.20, "pbo_blocks": 10, "pbo_min_variants": 8,
+    "pbo_min_proposed": 4, "cost_stress": 2,
     "min_independent_trades": 60, "min_corr_sessions": 20, "mc_max_drawdown": 0.15,
     "mc_block_sizes": [5, 10, 20], "mc_min_paths": 200, "min_full_years": 5,
     "min_positive_year_share": 0.70, "max_best_year_share": 0.40, "null_p_max": 0.05,

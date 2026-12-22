@@ -7,6 +7,7 @@ test_gates_known_answers.py.
 
 from __future__ import annotations
 
+import inspect
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
@@ -148,7 +149,7 @@ def test_owner_config_sets_the_pbo_floor_at_eight() -> None:
 
 def _rch(**over: object) -> str:
     kw: dict[str, object] = {
-        "starting_equity": Decimal(100000),
+        "risk_fraction": Decimal("0.005"),
         "risk": risk(("QQQ",)),
         "max_gross_leverage": Decimal(1),
         "cost_hash": "c" * 64,
@@ -157,10 +158,12 @@ def _rch(**over: object) -> str:
     return run_config_hash(**kw)  # type: ignore[arg-type]
 
 
-def test_run_config_hash_changes_with_equity_buckets_leverage_and_costs() -> None:
+def test_run_config_hash_changes_with_risk_buckets_leverage_and_costs() -> None:
+    """Owner: sizing uses live equity, so equity is NOT in the hash."""
     base = _rch()
     assert _rch() == base
-    assert _rch(starting_equity=Decimal(200000)) != base
+    assert _rch(risk_fraction=Decimal("0.01")) != base
+    assert not any("equity" in n for n in inspect.signature(run_config_hash).parameters)
     assert _rch(risk=risk(("QQQ", "SPY"))) != base
     assert _rch(max_gross_leverage=Decimal(2)) != base
     assert _rch(cost_hash="d" * 64) != base
@@ -359,3 +362,44 @@ def test_a_variant_whose_universe_is_not_in_the_lake_blocks_pbo() -> None:
     with pytest.raises(ValueError, match="not in the lake"):
         promotion._variants(reg=reg, body=body, inp=_NoLake(), sessions=(),  # type: ignore[arg-type]
                             candidate_returns=())  # fmt: skip
+
+
+# ---- Owner: >= 4 independently proposed specs in the PBO set ------------------
+
+
+def test_pbo_needs_four_independently_proposed_specs() -> None:
+    rets = tuple(0.001 * ((i % 7) - 3) for i in range(40))
+    variants = {f"{i:064x}": tuple(r + 0.0001 * i * (i % 3 + 1) for r in rets) for i in range(10)}
+    cand = f"{0:064x}"
+    three = frozenset(f"{i:064x}" for i in range(3))
+    g = gc.gate_pbo(variants, _cfg(), candidate=cand, proposed=three)
+    assert g.status is Status.CANNOT_EVALUATE
+    assert g.inputs["n_proposed"] == 3
+    four = frozenset(f"{i:064x}" for i in range(4))
+    g = gc.gate_pbo(variants, _cfg(), candidate=cand, proposed=four)
+    assert g.status is not Status.CANNOT_EVALUATE
+    assert g.inputs["n_proposed"] == 4
+    # a proposed spec that replays flat does not count
+    flat = {**variants, f"{99:064x}": (0.0,) * 40}
+    g = gc.gate_pbo(flat, _cfg(), candidate=cand, proposed=three | {f"{99:064x}"})
+    assert g.status is Status.CANNOT_EVALUATE
+
+
+def test_owner_config_sets_four_proposed_specs() -> None:
+    assert _cfg().pbo_min_proposed == 4
+    with pytest.raises(ValueError, match="cannot exceed"):
+        _cfg(pbo_min_proposed=9)
+
+
+def test_proposed_excludes_every_spec_ever_recorded_as_a_variant() -> None:
+    reg, _ = registry()
+    register(reg, "fam")
+    w = _world()
+    parent, v = _variant()
+    w.trial(parent)
+    w.trial(v, perturbation_of=parent.spec_hash())
+    w.trial(v, stress=2)  # re-proposed: still a variant for this count
+    other = window_spec(1, 9, family_id="fam", strategy_id="other")
+    w.trial(other)
+    got = promotion._proposed(reg, "fam")
+    assert got == {parent.spec_hash(), other.spec_hash()}

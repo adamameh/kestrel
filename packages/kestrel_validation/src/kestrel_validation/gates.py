@@ -139,6 +139,7 @@ class GateConfig(BaseModel):
     pbo_max: float = Field(gt=0, lt=1)
     pbo_blocks: int = Field(strict=True, ge=2, le=20)
     pbo_min_variants: int = Field(strict=True, ge=2)
+    pbo_min_proposed: int = Field(strict=True, ge=1)
     cost_stress: Literal[2, 3]
     min_independent_trades: int = Field(strict=True, ge=1)
     min_corr_sessions: int = Field(strict=True, ge=2)
@@ -165,6 +166,8 @@ class GateConfig(BaseModel):
     def _check(self) -> GateConfig:
         if self.pbo_blocks % 2:
             raise ValueError("pbo_blocks must be even")
+        if self.pbo_min_proposed > self.pbo_min_variants:
+            raise ValueError("pbo_min_proposed cannot exceed pbo_min_variants")
         if len(set(self.mc_block_sizes)) != len(self.mc_block_sizes) or any(
             b < 1 for b in self.mc_block_sizes
         ):

@@ -225,7 +225,8 @@ def _config_of(run: Mapping[str, JsonValue]) -> BacktestConfig:
 
 def _run_config_hash(body: TrialBody) -> str:
     c = _config_of(body.run)
-    return run_config_hash(starting_equity=c.starting_equity, risk=c.risk,
+    spec = StrategySpec.model_validate(body.spec)
+    return run_config_hash(risk_fraction=spec.risk_fraction, risk=c.risk,
                            max_gross_leverage=c.max_gross_leverage,
                            cost_hash=body.cost_hash)  # fmt: skip
 
@@ -307,6 +308,13 @@ def _stressed(reg: TrialRegistry, body: TrialBody, stress: int) -> TrialBody | N
     got = [t for t in reg.trials(body.family_id)
            if t.key == body.key and t.stress == stress and t.status == "ok"]  # fmt: skip
     return got[-1] if got else None
+
+
+def _proposed(reg: TrialRegistry, family_id: str) -> frozenset[str]:
+    """Spec hashes of the family that were never recorded as a perturbation variant."""
+    trials = reg.trials(family_id)
+    variants = {t.spec_hash for t in trials if t.perturbation_of is not None}
+    return frozenset(t.spec_hash for t in trials if t.spec_hash not in variants)
 
 
 def _variants(
@@ -417,7 +425,7 @@ def _in_sample(  # noqa: PLR0913 - keyword-only; one call site
         gc.guarded("dsr", lambda: gc.gate_dsr(dsr_for(spec, returns), cfg)),
         gc.guarded("pbo", lambda: gc.gate_pbo(_variants(
             reg=reg, body=body, inp=inp, sessions=sessions, candidate_returns=returns,
-        ), cfg, candidate=body.spec_hash)),
+        ), cfg, candidate=body.spec_hash, proposed=_proposed(reg, body.family_id))),
         gc.guarded("cost_stress", lambda: gc.gate_cost(
             _stressed(reg, body, cfg.cost_stress), inp.config.starting_equity, cfg)),
         gc.guarded("independent_trades", lambda: gc.gate_independent_trades(

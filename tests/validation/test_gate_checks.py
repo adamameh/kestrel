@@ -233,7 +233,7 @@ def test_dsr_gate_uses_the_lower_dsr() -> None:
     assert g.value == 0.90
 
 
-def test_pbo_needs_two_variants() -> None:
+def test_pbo_with_one_variant_cannot_evaluate() -> None:
     assert gc.gate_pbo({"a": [0.0] * 40}, CFG).status is CE
 
 

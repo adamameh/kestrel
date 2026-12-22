@@ -47,6 +47,7 @@ def test_owner_config_is_pinned() -> None:
     cfg = GateConfig.model_validate_json(REAL_CONFIG.read_text())
     assert cfg.model_dump(mode="json", exclude={"note"}) == {
         "dsr_min": 0.95, "pbo_max": 0.20, "pbo_blocks": 10, "pbo_min_variants": 8,
+        "pbo_min_proposed": 4,
         "cost_stress": 2,
         "min_independent_trades": 200, "min_corr_sessions": 60, "mc_max_drawdown": 0.15,
         "mc_block_sizes": [5, 10, 20], "mc_min_paths": 2000, "min_full_years": 5,
