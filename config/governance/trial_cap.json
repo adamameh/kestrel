@@ -1,0 +1,7 @@
+{
+  "weekly_global": 200,
+  "weekly_per_family": 50,
+  "approved_by": "adam",
+  "set_on": "2026-12-21",
+  "note": "Weekly trial cap (Phase 4C, owner). Limits NEW trials (distinct spec/data/cost/run keys) per ISO week in UTC: 200 across all families and 50 per family. Perturbation sweeps count in full; random-entry nulls and the block bootstrap do not. Repeat runs of a recorded key (cost stress 2x/3x) are free. Errors and holdout reads count. If this file is missing or invalid, no new trial may run. Changing it needs the owner's approval."
+}

@@ -18,6 +18,13 @@ No lookahead (hard rule 6):
 
 Indicator values are floats (they are only compared); prices that reach orders
 (signal close, stop, target) stay ``Decimal`` on the raw scale.
+
+``entry_override`` (Phase 4C, validation only): random-entry null strategies
+replace the spec's entry condition with a callable while keeping every other
+decision (entry window, daily entry limit, stop, target, exits) in this one code
+path. Only ``kestrel_backtester.engine`` may pass it, and only when the validation
+harness asks (static guard). The executor builds engines through
+``kestrel_executor.signal_path``, which refuses any engine that has one.
 """
 
 from __future__ import annotations
@@ -61,6 +68,7 @@ from kestrel_core.strategy_spec import (
 )
 
 __all__ = [
+    "EntryOverride",
     "EntrySizing",
     "ExitReason",
     "PositionView",
@@ -68,8 +76,12 @@ __all__ = [
     "Signal",
     "SignalAction",
     "SignalEngine",
+    "entry_window_block",
     "size_entry",
 ]
+
+# Validation-only replacement for the spec's entry condition (random-entry nulls).
+EntryOverride = Callable[[Bar], bool]
 
 _CENT: Final = Decimal("0.01")
 _SIMPLE_OPS: Final[dict[Op, Callable[[float, float], bool]]] = {
@@ -300,7 +312,12 @@ class SignalEngine:
     """Decisions for one (spec, symbol). Not thread-safe; one engine per stream."""
 
     def __init__(
-        self, spec: StrategySpec, symbol: str, actions: Sequence[CorporateAction] = ()
+        self,
+        spec: StrategySpec,
+        symbol: str,
+        actions: Sequence[CorporateAction] = (),
+        *,
+        entry_override: EntryOverride | None = None,
     ) -> None:
         if symbol not in spec.universe:
             raise ValueError(f"{symbol} is not in the spec universe")
@@ -313,10 +330,16 @@ class SignalEngine:
         self._prev: dict[tuple[str, int], tuple[float | None, float | None]] = {}
         self._entries_today = 0
         self._last_ts: datetime | None = None
+        self._entry_override = entry_override
 
     @property
     def symbol(self) -> str:
         return self._symbol
+
+    @property
+    def has_entry_override(self) -> bool:
+        """True only for validation null runs; the executor refuses such engines."""
+        return self._entry_override is not None
 
     def seed(self, bars: Sequence[Bar]) -> None:
         """Load raw history (oldest first) without deciding anything. Live startup."""
@@ -424,20 +447,12 @@ class SignalEngine:
         return None
 
     def _entry_blocked(self, bar: Bar, s: SessionInfo) -> str | None:
-        spec = self._spec
-        since_open = (bar.end - s.open_utc) / timedelta(minutes=1)
-        to_close = (s.close_utc - bar.end) / timedelta(minutes=1)
-        if bar.end >= s.flatten_start_utc:
-            return "in_flatten_window"
-        if since_open < spec.entry_start_minutes:
-            return "before_entry_start"
-        if spec.entry_cutoff_minutes and to_close <= spec.entry_cutoff_minutes:
-            return "after_entry_cutoff"
-        if self._entries_today >= spec.max_entries_per_day:
+        window = entry_window_block(self._spec, bar, s)
+        if window in ("in_flatten_window", "before_entry_start", "after_entry_cutoff"):
+            return window
+        if self._entries_today >= self._spec.max_entries_per_day:
             return "max_entries_today"
-        if bar.volume == 0:
-            return "stale_signal_bar"  # no trades: the close is a carried print
-        return None
+        return window  # "stale_signal_bar" or None (order kept from Phase 4A)
 
     def on_bar(self, bar: Bar, position: PositionView | None) -> Signal:
         """Decide at ``bar.end`` from this bar and earlier ones. Call in time order."""
@@ -452,7 +467,9 @@ class SignalEngine:
             f.update(bar)  # today's bars are already on today's PIT basis (raw)
 
         spec = self._spec
-        entry_ok = self._holds("entry", spec.entry, bar, s)
+        entry_ok = self._holds("entry", spec.entry, bar, s)  # always run: crossover memory
+        if self._entry_override is not None:
+            entry_ok = self._entry_override(bar)
         exit_ok = self._holds("exit", spec.exit, bar, s)
 
         def sig(
@@ -491,6 +508,23 @@ class SignalEngine:
             return sig(SignalAction.HOLD, note="stop_undefined")
         self._entries_today += 1
         return sig(SignalAction.ENTER, stop_price=stop, target_price=target)
+
+
+def entry_window_block(spec: StrategySpec, bar: Bar, s: SessionInfo) -> str | None:
+    """Why ``bar`` could never be an entry bar for ``spec`` regardless of state
+    (flatten window, entry start/cutoff, zero-volume signal bar), else None. The
+    engine uses it; validation uses it to list the bars a null may enter on."""
+    since_open = (bar.end - s.open_utc) / timedelta(minutes=1)
+    to_close = (s.close_utc - bar.end) / timedelta(minutes=1)
+    if bar.end >= s.flatten_start_utc:
+        return "in_flatten_window"
+    if since_open < spec.entry_start_minutes:
+        return "before_entry_start"
+    if spec.entry_cutoff_minutes and to_close <= spec.entry_cutoff_minutes:
+        return "after_entry_cutoff"
+    if bar.volume == 0:
+        return "stale_signal_bar"  # no trades: the close is a carried print
+    return None
 
 
 # ------------------------------------------------------------------ sizing

@@ -1,12 +1,17 @@
 """Append-only trial registry (Phase 4B; CLAUDE.md "Strategy Research", rule 12).
 
-One hash-chained ledger holds three kinds of entry:
+One hash-chained ledger holds four kinds of entry:
 
 * ``family``        a registered hypothesis family: id + hypothesis text
 * ``trial``         one backtest run (any spec, any parameters, ok or error) with
                     spec hash, full spec, run config, data hash, git SHA, config
                     and cost hashes, cost multiplier and metrics
 * ``holdout_read``  the single sealed-holdout read of one candidate (promotion)
+* ``robustness``    one Phase 4C robustness run (cost stress, block bootstrap,
+                    random-entry nulls, perturbation sweep, regime slices) tied to
+                    an ok trial of the candidate. NOT a trial: it does not count
+                    toward DSR or the weekly cap. Perturbed variants are recorded
+                    as ordinary trials through ``run_trial`` and do count.
 
 The API is append + read. There is no update or delete; ``verify`` catches any
 edit, reorder or mid-chain removal (tail removal needs an external head, as with
@@ -29,6 +34,13 @@ promotion and the CLI all use ``governance_registry()``, built from the fixed
 
 Tail truncation: every append's resulting head hash is written to the audit log;
 ``verify()`` checks the ledger head against the last recorded one.
+
+Weekly trial cap (Phase 4C, owner): ``config/governance/trial_cap.json`` sets a
+global and a per-family limit on NEW trials (distinct keys) per ISO week in UTC.
+Repeat runs of a key already in the ledger (for example cost stress at 2x/3x) do not
+use the cap; errors and holdout reads do. There is no default: when the file is
+missing or invalid, every new trial is refused. ``record_trial`` enforces the cap
+under the store lock; ``run_trial`` checks it before the backtest as well.
 """
 
 from __future__ import annotations
@@ -36,15 +48,18 @@ from __future__ import annotations
 import fcntl
 import hashlib
 import json
+import math
 import os
 import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Final, Literal, Protocol
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, model_validator
 
 from kestrel_core.audit import AuditLog
 from kestrel_core.clock import Clock, SystemClock
@@ -62,11 +77,15 @@ __all__ = [
     "LedgerIntegrityError",
     "LedgerStore",
     "RegistryRefusedError",
+    "RobustnessBody",
     "TrialBody",
+    "TrialCap",
     "TrialMetrics",
     "TrialRegistry",
+    "WeeklyUsage",
     "candidate_hash",
     "governance_registry",
+    "load_trial_cap",
     "run_hash",
 ]
 
@@ -74,7 +93,11 @@ GENESIS_HASH: Final = "0" * 64
 # Governance-owned location; tests point it at a temp dir. Moves to a governance
 # GCS bucket before Phase 5 (DECISIONS.md).
 GOVERNANCE_DIR: Path = Path(__file__).resolve().parents[4] / "data" / "trials"
-Kind = Literal["family", "trial", "holdout_read"]
+# Owner-set weekly trial cap (Phase 4C). Tests point it at a temp file.
+CAP_PATH: Path = Path(__file__).resolve().parents[4] / "config" / "governance" / "trial_cap.json"
+Kind = Literal["family", "trial", "holdout_read", "robustness"]
+RobustnessTest = Literal["cost_stress", "bootstrap", "null", "perturbation", "regimes"]
+TrialKey = tuple[str, str, str, str]
 _FROZEN = ConfigDict(frozen=True, extra="forbid")
 
 
@@ -157,10 +180,125 @@ class HoldoutReadBody(BaseModel):
     approved_by: str | None = None
 
 
+class RobustnessBody(BaseModel):
+    """One robustness run of a candidate, keyed on the candidate's trial key."""
+
+    model_config = _FROZEN
+
+    family_id: FamilyId
+    strategy_id: str
+    spec_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
+    data_hash: str
+    cost_hash: str
+    run_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
+    test: RobustnessTest
+    params: dict[str, JsonValue]  # seed, counts, block sizes, ... (reproducible)
+    status: Literal["ok", "error"]
+    error: str | None = None
+    summary: dict[str, JsonValue] = Field(default_factory=dict)
+    result_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+
+    @property
+    def trial_key(self) -> TrialKey:
+        return (self.spec_hash, self.data_hash, self.cost_hash, self.run_hash)
+
+    @model_validator(mode="after")
+    def _finite(self) -> RobustnessBody:
+        # Review finding: inf/NaN would hash as "Infinity" but store as null, so
+        # the chain would fail verification. Producers map them to None first.
+        if not _all_finite(self.params) or not _all_finite(self.summary):
+            raise ValueError("robustness params/summary contain inf or NaN")
+        return self
+
+
+def _all_finite(v: Any) -> bool:
+    if isinstance(v, float):
+        return math.isfinite(v)
+    if isinstance(v, dict):
+        return all(_all_finite(x) for x in v.values())
+    if isinstance(v, list | tuple):
+        return all(_all_finite(x) for x in v)
+    return True
+
+
+class TrialCap(BaseModel):
+    """Owner-set weekly limit on NEW trials (config/governance/trial_cap.json)."""
+
+    model_config = _FROZEN
+
+    weekly_global: int = Field(ge=1, le=100_000)
+    weekly_per_family: int = Field(ge=1, le=100_000)
+    approved_by: str = Field(min_length=1)
+    set_on: date
+    note: str = ""
+
+
+def load_trial_cap(path: Path | None = None) -> tuple[TrialCap | None, str]:
+    """(cap, "") or (None, why). No file or a bad file means no cap: no runs."""
+    path = path or CAP_PATH
+    try:
+        return TrialCap.model_validate_json(path.read_text(encoding="utf-8")), ""
+    except OSError:
+        return None, f"no weekly trial cap configured at {path.name} (owner must set it)"
+    except ValidationError as exc:
+        return None, f"weekly trial cap file {path.name} is invalid ({exc.error_count()} errors)"
+
+
+@dataclass(frozen=True)
+class WeeklyUsage:
+    week: tuple[int, int]  # ISO (year, week), UTC
+    global_used: int
+    family_used: int
+    global_cap: int | None  # None: no cap configured, so nothing may run
+    family_cap: int | None
+
+    def remaining(self) -> int:
+        if self.global_cap is None or self.family_cap is None:
+            return 0
+        return max(0, min(self.global_cap - self.global_used, self.family_cap - self.family_used))
+
+
+def _week(ts: datetime) -> tuple[int, int]:
+    iso = ts.isocalendar()
+    return (iso.year, iso.week)
+
+
+def _trial_key(body: Mapping[str, Any]) -> TrialKey:
+    run = body.get("run")
+    return (
+        str(body.get("spec_hash")),
+        str(body.get("data_hash")),
+        str(body.get("cost_hash")),
+        run_hash(run if isinstance(run, Mapping) else {}),
+    )
+
+
+def _usage(
+    entries: Sequence[LedgerEntry], family_id: str, week: tuple[int, int]
+) -> tuple[set[TrialKey], int, int]:
+    """(every trial key ever recorded, new trials this week globally, in the family).
+    A key counts in the week of its FIRST record; holdout reads count in theirs."""
+    seen: set[TrialKey] = set()
+    glob = fam = 0
+    for e in entries:
+        if e.kind == "trial":
+            k = _trial_key(e.body)
+            if k in seen:
+                continue
+            seen.add(k)
+        elif e.kind != "holdout_read":
+            continue
+        if _week(e.timestamp) == week:
+            glob += 1
+            fam += e.body.get("family_id") == family_id
+    return seen, glob, fam
+
+
 _BODY: Final[dict[str, type[BaseModel]]] = {
     "family": FamilyBody,
     "trial": TrialBody,
     "holdout_read": HoldoutReadBody,
+    "robustness": RobustnessBody,
 }
 
 
@@ -276,10 +414,19 @@ class TrialRegistry:
     """Append + read only. Research may record families and trials; only
     ``kestrel_validation.promotion`` may call ``record_holdout_read`` (static guard)."""
 
-    def __init__(self, store: LedgerStore, clock: Clock, audit: AuditLog) -> None:
+    def __init__(
+        self,
+        store: LedgerStore,
+        clock: Clock,
+        audit: AuditLog,
+        cap: TrialCap | None = None,
+        cap_problem: str = "no weekly trial cap configured (owner must set it)",
+    ) -> None:
         self._store = store
         self._clock = clock
         self._audit = audit
+        self._cap = cap
+        self._cap_problem = cap_problem
 
     @property
     def audit_log(self) -> AuditLog:
@@ -363,8 +510,72 @@ class TrialRegistry:
                 raise RegistryRefusedError("recorded spec is not a valid StrategySpec") from exc
             if real != body.spec_hash:
                 raise RegistryRefusedError("spec_hash does not match the recorded spec")
+            why = self._cap_refusal(cur, body.family_id, [body.key])
+            if why is not None:
+                raise RegistryRefusedError(why)
 
         return self._append(actor, "trial", body, check)
+
+    def _cap_refusal(
+        self, cur: Sequence[LedgerEntry], family_id: str, keys: Sequence[TrialKey]
+    ) -> str | None:
+        seen, glob, fam = _usage(cur, family_id, _week(self._clock.now()))
+        new = len(set(keys) - seen)
+        if new == 0:
+            return None  # repeat runs of recorded keys (e.g. cost stress) are free
+        if self._cap is None:
+            return self._cap_problem
+        if glob + new > self._cap.weekly_global:
+            return (f"weekly trial cap reached: global {glob}/{self._cap.weekly_global} used, "
+                    f"{new} new requested")  # fmt: skip
+        if fam + new > self._cap.weekly_per_family:
+            return (f"weekly trial cap reached: family {family_id} "
+                    f"{fam}/{self._cap.weekly_per_family} used, {new} new requested")  # fmt: skip
+        return None
+
+    def cap_refusal(self, family_id: str, keys: Sequence[TrialKey]) -> str | None:
+        """Why recording trials with ``keys`` now would exceed the weekly cap (None:
+        it fits). Advisory pre-check for ``run_trial`` and perturbation sweeps;
+        ``record_trial`` enforces it again under the store lock."""
+        return self._cap_refusal(self._store.entries(), family_id, keys)
+
+    def weekly_usage(self, family_id: str) -> WeeklyUsage:
+        week = _week(self._clock.now())
+        _, glob, fam = _usage(self._store.entries(), family_id, week)
+        cap = self._cap
+        return WeeklyUsage(
+            week=week, global_used=glob, family_used=fam,
+            global_cap=None if cap is None else cap.weekly_global,
+            family_cap=None if cap is None else cap.weekly_per_family,
+        )  # fmt: skip
+
+    def record_robustness(self, *, actor: str, body: RobustnessBody) -> LedgerEntry:
+        """A robustness run of a candidate that has an ok trial with the same key.
+        Not a trial: it does not count toward DSR or the weekly cap."""
+
+        def check(cur: Sequence[LedgerEntry]) -> None:
+            if _family(cur, body.family_id) is None:
+                raise RegistryRefusedError(f"family {body.family_id} is not registered")
+            if not any(
+                e.kind == "trial"
+                and e.body.get("status") == "ok"
+                and e.body.get("family_id") == body.family_id
+                and _trial_key(e.body) == body.trial_key
+                for e in cur
+            ):
+                raise RegistryRefusedError("robustness run has no ok trial of the candidate")
+            if body.status == "ok" and _robustness_ok(cur, body.trial_key, body.test):
+                # Review finding: seeds are the caller's, so reruns would allow seed
+                # shopping. One ok run per (candidate trial, test); errors may retry.
+                raise RegistryRefusedError(
+                    f"candidate already has an ok {body.test} run (one per candidate)"
+                )
+
+        return self._append(actor, "robustness", body, check)
+
+    def robustness_done(self, key: TrialKey, test: str) -> bool:
+        """True when the candidate trial ``key`` already has an ok ``test`` run."""
+        return _robustness_ok(self._store.entries(), key, test)
 
     def record_holdout_read(self, *, actor: str, body: HoldoutReadBody) -> LedgerEntry:
         """PROMOTION ONLY. Refuses a second read of the same candidate (keyed on the
@@ -453,6 +664,15 @@ class TrialRegistry:
                 best[t.key] = (t.stress, t.metrics.sharpe)
         return [sr for _, sr in best.values()]
 
+    def robustness_runs(self, family_id: str | None = None) -> list[RobustnessBody]:
+        out = []
+        for e in self._store.entries():
+            if e.kind == "robustness":
+                r = RobustnessBody.model_validate(e.body)
+                if family_id is None or r.family_id == family_id:
+                    out.append(r)
+        return out
+
     def holdout_reads(self, candidate: str) -> int:
         """Holdout reads of a candidate (``candidate_hash``)."""
         return sum(
@@ -464,10 +684,23 @@ class TrialRegistry:
 def governance_registry() -> TrialRegistry:
     """THE trial registry: the only one run_trial, promotion and the CLI use."""
     clock = SystemClock()
+    cap, problem = load_trial_cap()
     return TrialRegistry(
         JsonlLedgerStore(GOVERNANCE_DIR / "ledger.jsonl"),
         clock,
         JsonlAuditLog(GOVERNANCE_DIR / "audit.jsonl", clock),
+        cap,
+        problem,
+    )
+
+
+def _robustness_ok(entries: Sequence[LedgerEntry], key: TrialKey, test: str) -> bool:
+    return any(
+        e.kind == "robustness"
+        and e.body.get("test") == test
+        and e.body.get("status") == "ok"
+        and RobustnessBody.model_validate(e.body).trial_key == key
+        for e in entries
     )
 
 
@@ -490,5 +723,6 @@ def _summary(kind: str, data: Mapping[str, Any]) -> dict[str, JsonValue]:
             "approval_id",
             "approved_by",
         ),
+        "robustness": ("family_id", "strategy_id", "spec_hash", "test", "status"),
     }[kind]
     return {k: data.get(k) for k in keys}

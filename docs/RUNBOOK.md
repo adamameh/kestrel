@@ -180,6 +180,12 @@ It uses no network, cloud or broker. Register the hypothesis family once, then r
 - Never edit the boundary to "get more data". Changing it needs the owner's approval and a matching test change.
 - Ingest (download, quality reports) still sees the whole lake.
 
+### Weekly trial cap and robustness runs (Phase 4C)
+- The cap lives in `config/governance/trial_cap.json` (owner: 200 a week globally, 50 per family, ISO week UTC). Changing it is an owner edit to that file. If the file is deleted or invalid, every new trial is refused, which also works as a research halt that needs no code change.
+- A refusal shows in `data/trials/audit.jsonl` as `refused: weekly trial cap reached ...` (action `harness.run_trial` or `trial_registry.trial`).
+- `kestrel_validation.robustness.run_robustness` writes one `robustness` ledger entry per section: cost_stress, bootstrap, regimes, null, perturbation. Perturbed variants are ordinary trials. A perturbation sweep that does not fit the remaining weekly cap is refused whole.
+- Regime periods: `config/governance/regimes.json`. A period may not reach the holdout start.
+
 ### Trial registry integrity
 - Check: `TrialRegistry(...).verify(expected_head=...)`. Every read and append re-verifies the chain and fails closed on any edit, reorder or mid-chain deletion. Tail truncation is detectable only against a stored head hash.
 - Never hand-edit `ledger.jsonl`. If it fails to verify, stop research runs and tell the owner.

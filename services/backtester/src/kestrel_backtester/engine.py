@@ -48,6 +48,7 @@ from kestrel_core.domain_types import Direction
 from kestrel_core.market_calendar import MarketCalendar
 from kestrel_core.risk import RiskBook, RiskBucketConfig
 from kestrel_core.signals import (
+    EntryOverride,
     ExitReason,
     PositionView,
     SessionInfo,
@@ -430,8 +431,12 @@ def run_backtest(  # noqa: PLR0913 - keyword-only; every input is part of the st
     config: BacktestConfig,
     stress: int,
     git_sha: str,
+    entry_override: EntryOverride | None = None,
 ) -> BacktestResult:
-    """Simulate ``spec`` over raw 1m bars (resampled to the spec's bar size)."""
+    """Simulate ``spec`` over raw 1m bars (resampled to the spec's bar size).
+
+    ``entry_override`` replaces the spec's entry condition (random-entry nulls,
+    Phase 4C); only the validation harness passes it (static guard)."""
     if stress not in STRESS_LEVELS:
         raise ValueError(f"stress must be one of {STRESS_LEVELS}")
     missing = [s for s in spec.universe if s not in bars_1m]
@@ -447,17 +452,24 @@ def run_backtest(  # noqa: PLR0913 - keyword-only; every input is part of the st
         for b in resample(raw[s], spec.bar_minutes, bounds):
             timeline[b.day].append(b)
 
+    run_json = config.as_json()
+    if entry_override is not None:
+        # A null run must never be mistaken for the strategy's own result (review
+        # finding): its config hash differs from every real run of the spec.
+        run_json = {**run_json, "entry_override": "validation_null"}
     stamp = RunStamp(
         git_sha=git_sha,
         spec_hash=spec.spec_hash(),
-        config_hash=config_hash(spec, costs, config.as_json(), stress),
+        config_hash=config_hash(spec, costs, run_json, stress),
         data_hash=data_hash(raw, actions, list(sessions.values())),
     )
     sim = _Sim(
         spec=spec, costs=costs, cfg=config, stress=stress, cash=config.starting_equity,
         book=RiskBook(config.risk),
     )  # fmt: skip
-    engines = {s: SignalEngine(spec, s, actions) for s in spec.universe}
+    engines = {
+        s: SignalEngine(spec, s, actions, entry_override=entry_override) for s in spec.universe
+    }
     states = {s: _State() for s in spec.universe}
 
     seen: set[str] = set()

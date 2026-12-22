@@ -1,0 +1,10 @@
+{
+  "periods": [
+    {"name": "q4-2018-selloff", "start": "2018-10-01", "end": "2018-12-31"},
+    {"name": "mar-2020-covid-crash", "start": "2020-03-01", "end": "2020-03-31"},
+    {"name": "2022-bear-market", "start": "2022-01-01", "end": "2022-12-31"}
+  ],
+  "approved_by": "adam",
+  "set_on": "2026-12-21",
+  "note": "Named stress periods for Phase 4C regime slices (dates inclusive, exchange dates). Every period must end before the sealed holdout starts (config/governance/holdout.json); the loader refuses one that does not. Results are reported per period and per calendar year, only within non-holdout data."
+}

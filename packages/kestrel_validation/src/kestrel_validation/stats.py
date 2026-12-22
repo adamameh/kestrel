@@ -6,7 +6,17 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 
-__all__ = ["kurtosis", "mean", "sharpe", "sharpe_or_zero", "skewness", "stdev"]
+__all__ = [
+    "compounded_return",
+    "kurtosis",
+    "max_drawdown",
+    "mean",
+    "quantile",
+    "sharpe",
+    "sharpe_or_zero",
+    "skewness",
+    "stdev",
+]
 
 
 def mean(xs: Sequence[float]) -> float:
@@ -54,3 +64,36 @@ def kurtosis(xs: Sequence[float]) -> float | None:
     """Population kurtosis E[(x-mu)^4] / sigma^4, NOT excess (normal = 3)."""
     m2 = _central(xs, 2)
     return None if m2 == 0 else _central(xs, 4) / m2**2
+
+
+def compounded_return(xs: Sequence[float]) -> float:
+    """Total return of compounding per-session returns (equity-relative)."""
+    eq = 1.0
+    for x in xs:
+        eq *= 1.0 + x
+    return eq - 1.0
+
+
+def max_drawdown(xs: Sequence[float]) -> float:
+    """Largest peak-to-trough fall of compounded equity, as a positive fraction
+    (0.0 = never below a prior peak). Starts at equity 1.0."""
+    eq = peak = 1.0
+    worst = 0.0
+    for x in xs:
+        eq *= 1.0 + x
+        peak = max(peak, eq)
+        worst = max(worst, 1.0 - eq / peak)
+    return worst
+
+
+def quantile(xs: Sequence[float], q: float) -> float:
+    """Linear-interpolated quantile (numpy's default 'linear' method)."""
+    if not xs:
+        raise ValueError("empty series")
+    if not 0.0 <= q <= 1.0:
+        raise ValueError("q must be in [0, 1]")
+    s = sorted(xs)
+    pos = q * (len(s) - 1)
+    lo = math.floor(pos)
+    hi = min(lo + 1, len(s) - 1)
+    return s[lo] + (s[hi] - s[lo]) * (pos - lo)

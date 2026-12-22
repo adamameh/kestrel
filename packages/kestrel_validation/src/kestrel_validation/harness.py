@@ -8,6 +8,12 @@ Otherwise it runs the backtester and ALWAYS appends a trial record, including wh
 the backtest raises (status "error", then the error is re-raised). A static guard
 (tests/validation/test_guards.py) keeps every other source file from calling
 ``run_backtest``.
+
+Phase 4C: ``run_trial`` also refuses, BEFORE the backtest, a new trial that would
+exceed the owner's weekly cap (``record_trial`` re-checks under the lock).
+``run_nulls`` runs random-entry null strategies for a candidate that already has an
+ok trial with the same inputs, and records one ``robustness`` entry (ok or error).
+It is the only caller that passes ``entry_override`` to the backtester.
 """
 
 from __future__ import annotations
@@ -25,21 +31,32 @@ from kestrel_backtester.record import config_hash, data_hash
 from kestrel_core.adjust import CorporateAction
 from kestrel_core.bars import Bar
 from kestrel_core.market_calendar import MarketCalendar
-from kestrel_core.signals import SessionInfo
+from kestrel_core.signals import EntryOverride, SessionInfo
 from kestrel_core.strategy_spec import StrategySpec
 from kestrel_lake.holdout import HoldoutSealedError, readable_until
 from kestrel_validation.dsr import DsrReport, deflated_sharpe
+from kestrel_validation.null import NullResult, NullSettings, simulate_nulls
 from kestrel_validation.stats import kurtosis, sharpe, skewness
 from kestrel_validation.trials import (
     LedgerEntry,
     RegistryRefusedError,
+    RobustnessBody,
     TrialBody,
     TrialMetrics,
     TrialRegistry,
     governance_registry,
+    run_hash,
 )
 
-__all__ = ["TrialOutcome", "dsr_for", "run_trial", "session_days", "session_returns"]
+__all__ = [
+    "TrialOutcome",
+    "dsr_for",
+    "returns_sha256",
+    "run_nulls",
+    "run_trial",
+    "session_days",
+    "session_returns",
+]
 
 
 @dataclass(frozen=True)
@@ -82,7 +99,6 @@ def session_returns(result: BacktestResult, sessions: Sequence[date]) -> tuple[f
 
 
 def _metrics(result: BacktestResult, returns: Sequence[float]) -> TrialMetrics:
-    blob = json.dumps([repr(r) for r in returns], separators=(",", ":")).encode()
     total = float(result.ending_equity / result.starting_equity - 1)
     flat = len(returns) < 2
     return TrialMetrics(
@@ -93,7 +109,7 @@ def _metrics(result: BacktestResult, returns: Sequence[float]) -> TrialMetrics:
         kurtosis=None if flat else kurtosis(returns),
         total_return=total,
         ending_equity=result.ending_equity,
-        returns_sha256=hashlib.sha256(blob).hexdigest(),
+        returns_sha256=returns_sha256(returns),
     )
 
 
@@ -137,24 +153,19 @@ def run_trial(  # noqa: PLR0913 - keyword-only; every input is part of the recor
     if fam.hypothesis != spec.hypothesis:
         _refuse(registry, actor, spec, "hypothesis differs from the registered family")
         raise RegistryRefusedError("spec hypothesis differs from its registered family")
-    cutoff = readable_until()
-    assert cutoff is not None  # noqa: S101 - no grant passed, so always a date
-    late = [b for seq in bars_1m.values() for b in seq if b.day >= cutoff]
-    late_actions = [a for a in actions if a.ex_date >= cutoff]
-    if late_actions:
-        _refuse(registry, actor, spec, "corporate actions in the sealed holdout")
-        raise HoldoutSealedError(
-            f"{len(late_actions)} corporate actions on or after {cutoff.isoformat()} (sealed)"
-        )
-    if late:
-        _refuse(registry, actor, spec, "bars in the sealed holdout")
-        raise HoldoutSealedError(
-            f"{len(late)} bars on or after {cutoff.isoformat()} (sealed holdout); "
-            "research trials may not use them"
-        )
+    _check_unsealed(registry, actor, spec, bars_1m, actions)
+    bars_1m = _universe_bars(spec, bars_1m)  # what the engine reads and stamps
     sessions = session_days(calendar, bars_1m)
-    run_cfg = {**config.as_json(), "first_session": sessions[0].isoformat(),
-               "last_session": sessions[-1].isoformat()}  # fmt: skip
+    run_cfg = _run_cfg(config, sessions)
+    try:
+        key = (spec.spec_hash(), _data_hash_of(bars_1m, actions, calendar),
+               costs.cost_hash(), run_hash(run_cfg))  # fmt: skip
+    except Exception:  # noqa: BLE001 - unhashable input: no key, so assume it is new
+        key = (spec.spec_hash(), "unhashable", costs.cost_hash(), run_hash(run_cfg))
+    why = registry.cap_refusal(spec.family_id, [key])
+    if why is not None:
+        _refuse(registry, actor, spec, why)
+        raise RegistryRefusedError(why)
     base = {
         "family_id": spec.family_id,
         "strategy_id": spec.strategy_id,
@@ -190,6 +201,134 @@ def run_trial(  # noqa: PLR0913 - keyword-only; every input is part of the recor
     )
     entry = registry.record_trial(actor=actor, body=body)
     return TrialOutcome(result, tuple(sessions), returns, entry)
+
+
+def _universe_bars(
+    spec: StrategySpec, bars_1m: Mapping[str, Sequence[Bar]]
+) -> Mapping[str, Sequence[Bar]]:
+    """Only the spec's universe, as the engine stamps it (review finding: extra
+    symbols made the pre-check key differ from the recorded one). A missing symbol
+    keeps the input whole so the engine raises its own error, recorded as a trial."""
+    if all(s in bars_1m for s in spec.universe):
+        return {s: bars_1m[s] for s in spec.universe}
+    return bars_1m
+
+
+def returns_sha256(returns: Sequence[float]) -> str:
+    blob = json.dumps([repr(r) for r in returns], separators=(",", ":")).encode()
+    return hashlib.sha256(blob).hexdigest()
+
+
+def _check_candidate(registry: TrialRegistry, candidate: TrialOutcome) -> TrialBody:
+    """The candidate must be an ok stress-1 trial entry that IS in the governance
+    ledger, with returns and trade count matching its recorded metrics (review
+    finding: a caller could pair a real entry with other returns)."""
+    entry = candidate.entry
+    cur = registry.entries()
+    if not (1 <= entry.seq <= len(cur)) or cur[entry.seq - 1].hash != entry.hash:
+        raise RegistryRefusedError("candidate entry is not in the governance ledger")
+    if entry.kind != "trial":
+        raise RegistryRefusedError("candidate entry is not a trial")
+    body = TrialBody.model_validate(entry.body)
+    if body.status != "ok" or body.stress != 1 or body.metrics is None:
+        raise RegistryRefusedError("nulls need the candidate's ok stress-1 trial")
+    if returns_sha256(candidate.returns) != body.metrics.returns_sha256:
+        raise RegistryRefusedError("candidate returns differ from the recorded trial")
+    if len(candidate.result.trades) != body.metrics.n_trades:
+        raise RegistryRefusedError("candidate trade count differs from the recorded trial")
+    if len(candidate.sessions) != body.metrics.n_sessions:
+        raise RegistryRefusedError("candidate sessions differ from the recorded trial")
+    return body
+
+
+def _check_unsealed(
+    registry: TrialRegistry,
+    actor: str,
+    spec: StrategySpec,
+    bars_1m: Mapping[str, Sequence[Bar]],
+    actions: Sequence[CorporateAction],
+) -> None:
+    cutoff = readable_until()
+    assert cutoff is not None  # noqa: S101 - no grant passed, so always a date
+    late = [b for seq in bars_1m.values() for b in seq if b.day >= cutoff]
+    late_actions = [a for a in actions if a.ex_date >= cutoff]
+    if late_actions:
+        _refuse(registry, actor, spec, "corporate actions in the sealed holdout")
+        raise HoldoutSealedError(
+            f"{len(late_actions)} corporate actions on or after {cutoff.isoformat()} (sealed)"
+        )
+    if late:
+        _refuse(registry, actor, spec, "bars in the sealed holdout")
+        raise HoldoutSealedError(
+            f"{len(late)} bars on or after {cutoff.isoformat()} (sealed holdout); "
+            "research trials may not use them"
+        )
+
+
+def _run_cfg(config: BacktestConfig, sessions: Sequence[date]) -> dict[str, object]:
+    return {**config.as_json(), "first_session": sessions[0].isoformat(),
+            "last_session": sessions[-1].isoformat()}  # fmt: skip
+
+
+def run_nulls(  # noqa: PLR0913 - keyword-only; the candidate's exact inputs
+    *,
+    actor: str,
+    candidate: TrialOutcome,
+    spec: StrategySpec,
+    bars_1m: Mapping[str, Sequence[Bar]],
+    actions: Sequence[CorporateAction],
+    calendar: MarketCalendar,
+    costs: CostModel,
+    config: BacktestConfig,
+    git_sha: str,
+    settings: NullSettings,
+) -> NullResult:
+    """Random-entry nulls for ``candidate`` (an ok trial run on exactly these inputs,
+    at stress 1). Same exits, stop, target, sizing, costs and entry window; each
+    null has exactly the candidate's trade count (see ``null.simulate_nulls``).
+    Records one ``robustness`` entry, ok or error; nulls are not trials."""
+    registry = governance_registry()
+    try:
+        body = _check_candidate(registry, candidate)
+        if registry.robustness_done(body.key, "null"):
+            raise RegistryRefusedError(
+                "this candidate already has an ok null run (one per candidate: no seed shopping)"
+            )
+    except RegistryRefusedError as exc:
+        _refuse(registry, actor, spec, str(exc))
+        raise
+    _check_unsealed(registry, actor, spec, bars_1m, actions)
+    bars_1m = _universe_bars(spec, bars_1m)
+    sessions = session_days(calendar, bars_1m)
+    key = (spec.spec_hash(), _data_hash_of(bars_1m, actions, calendar), costs.cost_hash(),
+           run_hash(_run_cfg(config, sessions)))  # fmt: skip
+    if key != body.key:
+        _refuse(registry, actor, spec, "null inputs differ from the candidate's trial")
+        raise RegistryRefusedError("null runs must use the candidate trial's exact inputs")
+
+    def backtest(override: EntryOverride) -> tuple[BacktestResult, tuple[float, ...]]:
+        res = run_backtest(
+            spec, bars_1m=bars_1m, actions=actions, calendar=calendar, costs=costs,
+            config=config, stress=1, git_sha=git_sha, entry_override=override,
+        )  # fmt: skip
+        return res, session_returns(res, sessions)
+
+    rb = {"family_id": spec.family_id, "strategy_id": spec.strategy_id, "spec_hash": key[0],
+          "data_hash": key[1], "cost_hash": key[2], "run_hash": key[3], "test": "null",
+          "params": settings.as_json()}  # fmt: skip
+    try:
+        result = simulate_nulls(
+            backtest, spec=spec, bars_1m=bars_1m, calendar=calendar,
+            candidate=candidate.result, candidate_returns=candidate.returns, settings=settings,
+        )  # fmt: skip
+    except Exception as exc:
+        registry.record_robustness(actor=actor, body=RobustnessBody.model_validate(
+            {**rb, "status": "error", "error": f"{type(exc).__name__}: {exc}"[:500]}))  # fmt: skip
+        raise
+    registry.record_robustness(actor=actor, body=RobustnessBody.model_validate(
+        {**rb, "status": "ok", "summary": result.summary(),
+         "result_sha256": result.sha256()}))  # fmt: skip
+    return result
 
 
 def dsr_for(spec: StrategySpec, returns: Sequence[float]) -> DsrReport:

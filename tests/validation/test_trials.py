@@ -33,6 +33,9 @@ def test_registry_api_is_append_and_read_only() -> None:
         "register_family", "record_trial", "record_holdout_read", "audit_refusal",
         "entries", "head_hash", "verify", "family", "trials", "trial_count",
         "trial_sharpes", "holdout_reads", "audit_log",
+        # Phase 4C: robustness records + weekly cap reads (still append + read only)
+        "record_robustness", "robustness_runs", "cap_refusal", "weekly_usage",
+        "robustness_done",
     }  # fmt: skip
     for store in (InMemoryLedgerStore, JsonlLedgerStore):
         assert {n for n in dir(store) if not n.startswith("_")} == {"entries", "append"}

@@ -32,18 +32,24 @@ def register(reg: TrialRegistry, family: str = FAMILY, hyp: dict[str, str] = HYP
 class World:
     """Synthetic sessions + bars + calendar for engine trials."""
 
-    def __init__(self, seed: int, n: int, *, drift: float, start: date = date(2024, 1, 2)):
+    def __init__(
+        self, seed: int, n: int, *, drift: float, start: date = date(2024, 1, 2), **bars: Any
+    ):
         self.days = weekdays(start, n)
-        self.bars: dict[str, list[Bar]] = edge_bars(seed, self.days, drift_per_min=drift)
+        self.bars: dict[str, list[Bar]] = edge_bars(seed, self.days, drift_per_min=drift, **bars)
         self.cal: MarketCalendar = calendar(self.days, close=CLOSE)
 
-    def trial(self, spec: StrategySpec, *, stress: int = 1, **over: Any) -> TrialOutcome:
-        kw: dict[str, Any] = {
+    def inputs(self, spec: StrategySpec) -> dict[str, Any]:
+        """The run inputs shared by run_trial, run_nulls and run_robustness."""
+        return {
             "actor": "research-lead", "spec": spec, "bars_1m": self.bars, "actions": (),
             "calendar": self.cal, "costs": zero_costs(spec.universe),
             "config": BacktestConfig(starting_equity=Decimal(100000), risk=risk(spec.universe)),
-            "stress": stress, "git_sha": "test-sha",
+            "git_sha": "test-sha",
         }  # fmt: skip
+
+    def trial(self, spec: StrategySpec, *, stress: int = 1, **over: Any) -> TrialOutcome:
+        kw: dict[str, Any] = {**self.inputs(spec), "stress": stress}
         kw.update(over)
         return run_trial(**kw)
 

@@ -45,6 +45,9 @@ def _names(p: Path) -> tuple[set[str], set[str], set[str]]:
             used.add(node.attr)
         elif isinstance(node, ast.Name):
             used.add(node.id)
+        # keyword arguments f(entry_override=...) and parameters def f(entry_override)
+        elif isinstance(node, ast.keyword | ast.arg) and node.arg is not None:
+            used.add(node.arg)
     return mods, names, used
 
 
@@ -154,3 +157,38 @@ def test_guard_name_collection_sees_aliases(tmp_path: Path) -> None:
     assert "run_backtest" in used
     assert "kestrel_validation.promotion" in names
     assert "duckdb" in mods
+
+
+EXECUTOR = ROOT / "services/executor/src/kestrel_executor"
+SIGNALS = ROOT / "packages/kestrel_core/src/kestrel_core/signals.py"
+
+
+def _strings(p: Path) -> set[str]:
+    return {n.value for n in ast.walk(ast.parse(p.read_text()))
+            if isinstance(n, ast.Constant) and isinstance(n.value, str)}  # fmt: skip
+
+
+def test_only_the_harness_passes_entry_override() -> None:
+    """Phase 4C: the validation-only entry override reaches the engine only through
+    run_nulls -> run_backtest -> SignalEngine. Also catches **{"entry_override": f}
+    and assigning the private attribute (review findings)."""
+    allowed = {SIGNALS, BACKTESTER / "engine.py", VALIDATION / "harness.py"}
+    for p in _files():
+        _, _, used = _names(p)
+        if p != SIGNALS:
+            assert "_entry_override" not in used, f"{_rel(p)} may not touch _entry_override"
+        if p in allowed:
+            continue
+        assert "entry_override" not in used, f"{_rel(p)} may not pass entry_override"
+        assert "entry_override" not in _strings(p), f"{_rel(p)}: entry_override by string"
+
+
+def test_executor_builds_engines_only_through_signal_path() -> None:
+    signal_path = EXECUTOR / "signal_path.py"
+    assert "check_no_entry_override" in signal_path.read_text()
+    for p in EXECUTOR.rglob("*.py"):
+        _, _, used = _names(p)
+        assert "entry_override" not in used, _rel(p)
+        if p != signal_path:
+            assert "SignalEngine" not in used, f"{_rel(p)}: use build_signal_engine"
+            assert "on_bar" not in used, f"{_rel(p)}: use signal_path.decide"

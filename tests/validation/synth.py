@@ -51,16 +51,23 @@ def weekdays(start: date, n: int) -> list[date]:
     return out
 
 
-def edge_bars(
-    seed: int, days: list[date], *, drift_per_min: float, sd_per_min: float = 0.0005
+def edge_bars(  # noqa: PLR0913 - test builder with defaults
+    seed: int,
+    days: list[date],
+    *,
+    drift_per_min: float,
+    sd_per_min: float = 0.0005,
+    drift_from: int = DRIFT_FROM,
+    drift_to: int = DRIFT_TO,
 ) -> dict[str, list[Bar]]:
-    """QQQ 1m bars; each bar opens at the prior close (sessions chain)."""
+    """QQQ 1m bars; each bar opens at the prior close (sessions chain). The drift
+    applies to bars ``drift_from <= i < drift_to`` (minutes after the open)."""
     rng = random.Random(seed)
     px, out = 100.0, list[Bar]()
     for d in days:
         start = et(d, 9, 30)
         for i in range(SESSION_MINUTES):
-            drift = drift_per_min if DRIFT_FROM <= i < DRIFT_TO else 0.0
+            drift = drift_per_min if drift_from <= i < drift_to else 0.0
             nxt = px * math.exp(drift + rng.gauss(0.0, sd_per_min))
             o, c = Decimal(f"{px:.2f}"), Decimal(f"{nxt:.2f}")
             out.append(bar(start + timedelta(minutes=i), o, max(o, c), min(o, c), c))
