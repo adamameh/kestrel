@@ -130,7 +130,8 @@ def test_cli_download_refuses_over_cap_before_loading_keys(
         raise AssertionError("keys must not be loaded when the plan is over the cap")
 
     monkeypatch.setattr("kestrel_ingest.cli._client", no_keys)
-    rc = main(["download", "--root", str(tmp_path), "--end", "2026-12-18"])
+    rc = main(["download", "--root", str(tmp_path), "--end", "2025-06-17",
+               "--max-requests", "900"])  # fmt: skip
     assert rc == 2
     assert "refusing" in capsys.readouterr().out
 

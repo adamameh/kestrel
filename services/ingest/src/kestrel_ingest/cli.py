@@ -46,6 +46,7 @@ from kestrel_ingest.downloader import (
 )
 from kestrel_ingest.lake import DEFAULT_ROOT, Manifest
 from kestrel_ingest.quality import write_reports
+from kestrel_lake.forward import destination_problem
 from kestrel_lake.holdout import load_policy
 from kestrel_lake.split import post_holdout_files
 
@@ -157,6 +158,10 @@ def cmd_estimate(args: argparse.Namespace) -> int:
 
 def cmd_download(args: argparse.Namespace) -> int:
     syms, start, end, n, est = _plan(args)
+    problem = destination_problem(args.root, start, end)
+    if problem is not None:
+        _out(f"REFUSED: {problem}")
+        return 2
     _out(f"chunks to fetch: {n}; upper-bound requests: {est}; cap: {args.max_requests}")
     if est > args.max_requests:
         _out(

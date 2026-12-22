@@ -1,8 +1,9 @@
 {
   "holdout_start": "2025-06-18",
+  "holdout_end": "2026-12-18",
   "months": 18,
   "lake_last_session_when_frozen": "2026-12-18",
   "frozen_on": "2026-12-21",
   "approved_by": "adam",
-  "note": "Sealed holdout (Phase 4B, owner). Every bar, session and corporate action dated on or after holdout_start is readable only through a promotion grant (kestrel_validation.promotion), once per candidate. The date is FROZEN: it never slides as new data arrives, so data downloaded later is sealed too. Changing it needs the owner's approval and a matching change to tests/validation/test_holdout.py."
+  "note": "Sealed holdout (Phase 4B, owner). Every bar, session and corporate action dated on or after holdout_start is readable only through a promotion grant (kestrel_validation.promotion), once per candidate. Both dates are FROZEN and never slide. Later data (from 2026-12-21) is the forward lane, config/governance/forward.json: it never becomes holdout, and the research reader still refuses it. Changing it needs the owner's approval and a matching change to tests/validation/test_holdout.py."
 }

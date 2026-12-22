@@ -40,6 +40,7 @@ from kestrel_ingest.lake import (
     write_sessions,
     year_bounds,
 )
+from kestrel_lake.forward import destination_problem
 
 __all__ = [
     "DEFAULT_SYMBOLS",
@@ -156,6 +157,9 @@ def run_download(  # noqa: PLR0913 - keyword-only run settings
         raise ValueError(f"start must be >= {EARLIEST.isoformat()}")
     if end < start:
         raise ValueError("end must be >= start")
+    problem = destination_problem(root, start, end)
+    if problem is not None:  # F36: sealed and forward dates never enter the research lake
+        raise ValueError(f"refusing to download: {problem}")
     manifest = Manifest.load_or_new(root, feed)
     manifest.git_sha = git_sha
     chunks, skipped = plan_chunks(manifest, symbols, start, end)

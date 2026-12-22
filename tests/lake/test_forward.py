@@ -1,0 +1,85 @@
+"""The forward lane and the holdout never mix, in either direction (F36)."""
+
+from __future__ import annotations
+
+import ast
+from datetime import date, time
+from pathlib import Path
+
+import pytest
+from tests.ingest.test_lake_query_quality import session_bars
+
+from kestrel_core.market_calendar import SessionSpec
+from kestrel_ingest.bars import rows_to_table
+from kestrel_ingest.lake import write_partition, write_sessions
+from kestrel_lake import forward
+from kestrel_lake.forward import (
+    FORWARD_ROOT,
+    destination_problem,
+    load_forward_bars,
+    load_forward_policy,
+    read_forward_sessions,
+)
+from kestrel_lake.holdout import HoldoutSealedError
+from kestrel_lake.reader import load_bars
+from kestrel_lake.schemas import LakeError
+
+ROOT = Path(__file__).resolve().parents[2]
+F = date(2026, 12, 21)
+
+
+def _tree(root: Path, day: date) -> None:
+    write_sessions(root, [SessionSpec(day, time(9, 30), time(16, 0))])
+    write_partition(root, "QQQ", day.year, rows_to_table(session_bars(day)))
+
+
+def test_policy_is_pinned() -> None:
+    p = load_forward_policy()
+    assert p.forward_start == F
+    assert set(p.allowed_uses) == {"forecasting", "scoring"}
+    with pytest.raises(LakeError):
+        load_forward_policy(Path("missing.json"))
+
+
+@pytest.mark.parametrize(
+    ("root", "start", "end", "ok"),
+    [
+        (Path("data/lake"), date(2016, 1, 1), date(2025, 6, 17), True),
+        (Path("data/lake"), date(2016, 1, 1), date(2025, 6, 18), False),
+        (Path("data/lake"), F, F, False),
+        (Path("elsewhere"), F, F, False),
+        (FORWARD_ROOT, F, date(2027, 1, 5), True),
+        (FORWARD_ROOT, date(2026, 12, 20), F, False),
+    ],
+)
+def test_ingest_destinations(root: Path, start: date, end: date, *, ok: bool) -> None:
+    assert (destination_problem(root, start, end) is None) == ok
+
+
+def test_forward_reader_and_research_reader_see_disjoint_dates(tmp_path: Path) -> None:
+    _tree(tmp_path, F)
+    assert load_forward_bars("QQQ", F, F, tmp_path)
+    assert [s.day for s in read_forward_sessions(tmp_path)] == [F]
+    with pytest.raises(HoldoutSealedError):
+        load_bars(tmp_path, "QQQ", F, F)
+    with pytest.raises(LakeError, match="starts on"):
+        load_forward_bars("QQQ", date(2026, 12, 18), F, tmp_path)
+    _tree(tmp_path, date(2026, 12, 18))
+    with pytest.raises(LakeError, match="holds rows before"):
+        load_forward_bars("QQQ", F, F, tmp_path)
+
+
+def test_only_ingest_and_the_forecast_side_import_the_forward_lane() -> None:
+    ingest = {"downloader.py", "cli.py"}
+    for p in [*ROOT.glob("packages/*/src/**/*.py"), *ROOT.glob("services/*/src/**/*.py")]:
+        if p == Path(forward.__file__):
+            continue
+        names = {a.name for n in ast.walk(ast.parse(p.read_text()))
+                 if isinstance(n, ast.ImportFrom) and n.module == "kestrel_lake.forward"
+                 for a in n.names}  # fmt: skip
+        whole = "kestrel_lake.forward" in p.read_text() and not names
+        assert not whole, p.name
+        if p.parent.name == "kestrel_ingest" and p.name in ingest:
+            assert names == {"destination_problem"}, p.name  # writes; never reads back
+        elif p.name != "forecast_data.py":
+            assert not names, p.name

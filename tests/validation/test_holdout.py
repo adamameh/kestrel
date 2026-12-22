@@ -41,6 +41,7 @@ OWNER = Principal(id="owner", kind=PrincipalKind.HUMAN)
 def test_policy_is_pinned_frozen_and_18_months() -> None:
     p = load_policy()
     assert p.holdout_start == BOUNDARY
+    assert p.holdout_end == date(2026, 12, 18)  # forward lane starts after it (5A.2)
     assert p.months == 18
     assert p.frozen_on == date(2026, 12, 21)
     assert p.lake_last_session_when_frozen == date(2026, 12, 18)

@@ -1,0 +1,401 @@
+"""Forecast ledger (Phase 5A.2): governance-owned, append-only, hash-chained.
+
+Entries: ``ladder`` (every ladder run, failures included), ``version`` (a frozen
+forecaster), ``batch`` (one version's forecasts for one session), ``resolution``
+(what happened). Same object chain and head checkpoint as the trial registry.
+
+A batch is accepted only if, on GOVERNANCE's clock and calendar:
+* it is in the ledger no later than close + lock (60 min, early closes included);
+* its data cutoff equals the regular-session close and it targets the next session;
+* its inputs_hash equals the hash of the inputs governance rebuilds itself;
+* its version is registered, and this session has no batch from that version yet.
+
+A version is accepted only if its parameters were fitted on pre-holdout data alone
+and its model is a reference or survived a recorded ladder step. Every accepted
+(version, target) pair counts in the multiple-testing correction, for good.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from collections.abc import Callable, Sequence
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from typing import Any, Final, Literal, Self
+
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    ValidationError,
+    model_validator,
+)
+
+from kestrel_core.audit import GENESIS_HASH, AuditLog
+from kestrel_core.clock import Clock
+from kestrel_core.domain_types import UtcDatetime
+from kestrel_core.market_calendar import MarketCalendar, Session
+from kestrel_lake.holdout import load_policy
+from kestrel_models.base import DailySeries
+from kestrel_models.forecaster import FrozenForecaster, Target
+from kestrel_validation.chain_store import HeadAnchor, ObjectChainStore, Objects
+
+__all__ = [
+    "REFERENCES",
+    "AlphaPlan",
+    "Batch",
+    "FileObjects",
+    "ForecastEntry",
+    "ForecastIntegrityError",
+    "ForecastLedger",
+    "ForecastRefused",
+    "LadderRun",
+    "Outcome",
+    "Resolution",
+    "forecast_store",
+    "load_alpha_plan",
+]
+
+PREFIX: Final = "forecasts/"
+CHECKPOINT: Final = "ledgers/forecasts-head.json"
+ALPHA_PATH: Path = (
+    Path(__file__).resolve().parents[4] / "config" / "governance" / "forecast_alpha.json"
+)
+# Always allowed in (owner): forecaster id -> its model. They count as trials too.
+REFERENCES: Final = {
+    "coin_flip": "coin_flip", "base_rate": "base_rate",
+    "rolling_std": "rolling_std", "h001_band": "rolling_std",
+}  # fmt: skip
+_FROZEN = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+_HEX = r"^[0-9a-f]{64}$"
+
+
+class ForecastIntegrityError(RuntimeError):
+    """The chain is broken or disagrees with its checkpoint. Nothing may be appended."""
+
+
+class ForecastRefused(ValueError):  # noqa: N818 - a decision, not a failure
+    """The entry breaks a rule. Final, audited."""
+
+
+# ------------------------------------------------------------------ config
+class Checkpoint(BaseModel):
+    model_config = _FROZEN
+    days: int = Field(ge=30)
+    alpha: float = Field(gt=0, lt=1)
+
+
+class AlphaPlan(BaseModel):
+    model_config = _FROZEN
+    checkpoints: tuple[Checkpoint, ...] = Field(min_length=1)
+    lock_minutes: int = Field(ge=1, le=60)
+    approved_by: str = Field(min_length=1)
+    approved_on: date
+    note: str
+
+    @model_validator(mode="after")
+    def _check(self) -> Self:
+        days = [c.days for c in self.checkpoints]
+        if days != sorted(set(days)):
+            raise ValueError("checkpoints must increase")
+        if sum(c.alpha for c in self.checkpoints) > 0.05 + 1e-12:
+            raise ValueError("total alpha exceeds 0.05")
+        return self
+
+
+def load_alpha_plan(path: Path | None = None) -> AlphaPlan:
+    """No default: a missing or invalid plan raises (never proven, nothing accepted)."""
+    path = path or ALPHA_PATH
+    try:
+        return AlphaPlan.model_validate_json(path.read_text())
+    except (OSError, ValidationError) as exc:
+        raise ForecastIntegrityError(f"forecast alpha plan unusable at {path}: {exc}") from exc
+
+
+# ------------------------------------------------------------------ bodies
+class LadderRun(BaseModel):
+    model_config = _FROZEN
+    report: dict[str, JsonValue]
+
+    def passed(self) -> set[str]:
+        steps = self.report.get("steps")
+        rows = steps if isinstance(steps, list) else []
+        return {str(s["challenger"]) for s in rows if isinstance(s, dict) and s["passed"] is True}
+
+
+class Batch(BaseModel):
+    """One version's forecasts for the session after ``data_session``."""
+
+    model_config = _FROZEN
+    forecaster_id: str
+    version: str = Field(pattern=_HEX)
+    data_session: date
+    target_session: date
+    issued_at: AwareDatetime
+    data_cutoff: AwareDatetime
+    inputs_hash: dict[str, str] = Field(min_length=1)
+    values: dict[str, dict[Target, float]] = Field(min_length=1)  # symbol -> target -> value
+
+    @model_validator(mode="after")
+    def _check(self) -> Self:
+        if set(self.inputs_hash) != set(self.values):
+            raise ValueError("inputs_hash and values must cover the same symbols")
+        for v in self.values.values():
+            for t, x in v.items():
+                if t == "rv" and not x > 0:
+                    raise ValueError("a variance forecast must be > 0")
+                if t != "rv" and not 0.01 <= x <= 0.99:
+                    raise ValueError("a probability must be in [0.01, 0.99]")
+        return self
+
+
+class Outcome(BaseModel):
+    """Realized values of one symbol. Band and vol_high are None if undefined."""
+
+    model_config = _FROZEN
+    ret: float
+    rv: float = Field(gt=0)
+    up: bool
+    inside_1: bool | None
+    inside_165: bool | None
+
+
+class Resolution(BaseModel):
+    model_config = _FROZEN
+    session: date
+    outcomes: dict[str, Outcome] = Field(min_length=1)
+    data_hash: dict[str, str]
+
+
+Kind = Literal["ladder", "version", "batch", "resolution"]
+_BODY: Final[dict[str, type[BaseModel]]] = {
+    "ladder": LadderRun, "version": FrozenForecaster, "batch": Batch, "resolution": Resolution,
+}  # fmt: skip
+
+
+class ForecastEntry(BaseModel):
+    model_config = _FROZEN
+    seq: int = Field(ge=1)
+    timestamp: UtcDatetime  # governance's clock, never the forecaster's claim
+    actor: str = Field(min_length=1, max_length=128)
+    kind: Kind
+    body: dict[str, JsonValue]
+    prev_hash: str = Field(pattern=_HEX)
+    hash: str = Field(pattern=_HEX)
+
+    def compute_hash(self) -> str:
+        blob = json.dumps(self.model_dump(mode="json", exclude={"hash"}), sort_keys=True,
+                          separators=(",", ":"), ensure_ascii=True)  # fmt: skip
+        return hashlib.sha256(blob.encode()).hexdigest()
+
+    def parsed(self) -> BaseModel:
+        return _BODY[self.kind].model_validate(self.body)
+
+
+def _verify(entries: Sequence[ForecastEntry]) -> None:
+    prev = GENESIS_HASH
+    for i, e in enumerate(entries, start=1):
+        if e.seq != i or e.prev_hash != prev or e.compute_hash() != e.hash:
+            raise ForecastIntegrityError(f"forecast ledger broken at position {i}")
+        prev = e.hash
+
+
+# ----------------------------------------------------------------- storage
+class FileObjects:
+    """``Objects`` in a local directory: the uncounted rehearsal ledger."""
+
+    def __init__(self, root: Path) -> None:
+        self._root = root
+
+    def create(self, name: str, data: bytes) -> bool:
+        p = self._root / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_name(f".{p.name}.{os.getpid()}")
+        tmp.write_bytes(data)
+        try:
+            os.link(tmp, p)  # atomic: never overwrites, never leaves half an entry
+        except FileExistsError:
+            return False
+        finally:
+            tmp.unlink()
+        return True
+
+    def read(self, name: str) -> bytes | None:
+        p = self._root / name
+        return p.read_bytes() if p.is_file() else None
+
+    def put(self, name: str, data: bytes) -> None:
+        p = self._root / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_name(f".{p.name}.{os.getpid()}")
+        tmp.write_bytes(data)
+        tmp.replace(p)
+
+
+def forecast_store(objects: Objects) -> ObjectChainStore[ForecastEntry]:
+    return ObjectChainStore(objects, prefix=PREFIX, model=ForecastEntry, verify=_verify,
+                            integrity_error=ForecastIntegrityError)  # fmt: skip
+
+
+# ------------------------------------------------------------------ ledger
+Inputs = Callable[[str, date], DailySeries]  # governance's own rebuild
+Check = Callable[[Sequence[ForecastEntry], datetime], None]
+
+
+class ForecastLedger:
+    def __init__(  # noqa: PLR0913 - keyword-only wiring
+        self,
+        store: ObjectChainStore[ForecastEntry],
+        *,
+        anchor: HeadAnchor,
+        clock: Clock,
+        audit: AuditLog,
+        calendar: MarketCalendar,
+        inputs: Inputs,
+        plan: AlphaPlan,
+        vol_cut: dict[str, float],
+    ) -> None:
+        self._store, self._anchor, self._clock = store, anchor, clock
+        self._audit, self._cal, self._inputs = audit, calendar, inputs
+        self.plan, self.vol_cut = plan, dict(vol_cut)
+
+    # ------------------------------------------------------------- reading
+    def entries(self) -> list[ForecastEntry]:
+        out = self._store.entries()
+        self._check_head(out)
+        return out
+
+    def _check_head(self, cur: Sequence[ForecastEntry]) -> None:
+        head = cur[-1].hash if cur else None
+        if self._anchor.read() != head:
+            raise ForecastIntegrityError("ledger head differs from its checkpoint")
+
+    def versions(self) -> dict[str, FrozenForecaster]:
+        return _versions(self.entries())
+
+    def batches(self) -> list[Batch]:
+        return [Batch.model_validate(e.body) for e in self.entries() if e.kind == "batch"]
+
+    def resolutions(self) -> dict[date, Resolution]:
+        rs = [Resolution.model_validate(e.body) for e in self.entries() if e.kind == "resolution"]
+        return {r.session: r for r in rs}
+
+    def trial_count(self) -> int:
+        """Every (version, target) ever registered."""
+        return sum(len(v.targets) for v in self.versions().values())
+
+    # ----------------------------------------------------------- appending
+    def _append(self, actor: str, kind: Kind, body: BaseModel, check: Check) -> ForecastEntry:
+        data = body.model_dump(mode="json")
+
+        def build(cur: Sequence[ForecastEntry]) -> ForecastEntry:
+            self._check_head(cur)
+            now = self._clock.now()
+            check(cur, now)
+            tmp = ForecastEntry(
+                seq=len(cur) + 1, timestamp=now, actor=actor, kind=kind, body=data,
+                prev_hash=cur[-1].hash if cur else GENESIS_HASH, hash=GENESIS_HASH,
+            )  # fmt: skip
+            return tmp.model_copy(update={"hash": tmp.compute_hash()})
+
+        def commit(e: ForecastEntry) -> None:
+            self._note(actor, kind, {"seq": e.seq, "hash": e.hash}, "recorded")
+            self._anchor.write(e.seq, e.hash, self._clock.now())
+
+        try:
+            return self._store.append(build, commit)
+        except ForecastRefused as exc:
+            digest = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+            self._note(actor, kind, {"body_sha256": digest}, f"refused: {exc}"[:256])
+            raise
+
+    def _note(self, actor: str, kind: str, inputs: dict[str, JsonValue], outcome: str) -> None:
+        self._audit.append(actor=actor, action=f"forecast_ledger.{kind}", inputs=inputs,
+                           outcome=outcome)  # fmt: skip
+
+    def audit_refusal(self, actor: str, why: str, size: int) -> None:
+        self._note(actor, "parse", {"bytes": size}, f"refused: {why}"[:256])
+
+    def record_ladder(self, *, actor: str, report: dict[str, Any]) -> ForecastEntry:
+        return self._append(actor, "ladder", LadderRun(report=report), lambda _c, _n: None)
+
+    def register(self, *, actor: str, forecaster: FrozenForecaster) -> ForecastEntry:
+        f = forecaster
+
+        def check(cur: Sequence[ForecastEntry], _now: datetime) -> None:
+            if f.version in _versions(cur):
+                raise ForecastRefused("this version is already registered")
+            sealed = load_policy().holdout_start
+            if any(x.fit_through >= sealed for x in f.fits.values()):
+                raise ForecastRefused(f"parameters were fitted on data from {sealed} or later")
+            if any(k != x.symbol for k, x in f.fits.items()):
+                raise ForecastRefused("a fit is filed under another symbol")
+            if len({x.model for x in f.fits.values()}) != 1:
+                raise ForecastRefused("one version uses one model")
+            if "vol_high" in f.targets and f.vol_cut != self.vol_cut:
+                raise ForecastRefused("vol_high cut differs from governance's")
+            if REFERENCES.get(f.forecaster_id) == f.model:
+                return
+            runs = [LadderRun.model_validate(e.body) for e in cur if e.kind == "ladder"]
+            if not any(f.model in r.passed() for r in runs):
+                raise ForecastRefused(f"{f.model} has not beaten its parent in a recorded ladder")
+
+        return self._append(actor, "version", f, check)
+
+    def submit(self, *, actor: str, batch: Batch) -> ForecastEntry:
+        def check(cur: Sequence[ForecastEntry], now: datetime) -> None:
+            self._check_batch(cur, batch, now)
+
+        return self._append(actor, "batch", batch, check)
+
+    def _check_batch(self, cur: Sequence[ForecastEntry], b: Batch, now: datetime) -> None:
+        f = _versions(cur).get(b.version)
+        if f is None or f.forecaster_id != b.forecaster_id:
+            raise ForecastRefused("unregistered forecaster version")
+        s = self._cal.session_on(b.data_session)
+        if s is None:
+            raise ForecastRefused(f"{b.data_session} is not a session")
+        if b.data_cutoff != s.close_utc:
+            raise ForecastRefused("data cutoff is not the regular-session close")
+        if not s.close_utc <= b.issued_at <= now:
+            raise ForecastRefused("issued_at is outside [close, now]")
+        if now > s.close_utc + timedelta(minutes=self.plan.lock_minutes):
+            raise ForecastRefused("late: the lock after the close has passed")
+        if b.target_session != self.next_session(s).day:
+            raise ForecastRefused("target is not the next session")
+        mine = (e.body for e in cur if e.kind == "batch" and e.body["version"] == b.version)
+        if any(x["target_session"] == b.target_session.isoformat() for x in mine):
+            raise ForecastRefused("this version already forecast that session")
+        if set(b.values) != set(f.fits) or any(set(v) != set(f.targets) for v in b.values.values()):
+            raise ForecastRefused("a batch must cover every registered symbol and target")
+        for sym, claimed in b.inputs_hash.items():
+            if self._inputs(sym, b.data_session).data_hash() != claimed:
+                raise ForecastRefused(f"{sym}: inputs_hash differs from governance's inputs")
+
+    def next_session(self, s: Session) -> Session:
+        nxt = self._cal.session_on(self._cal.exchange_date(self._cal.next_open(s.close_utc)))
+        if nxt is None:
+            raise ForecastIntegrityError("calendar disagrees with itself")
+        return nxt
+
+    def resolve(self, *, actor: str, resolution: Resolution) -> ForecastEntry:
+        r = resolution
+
+        def check(cur: Sequence[ForecastEntry], now: datetime) -> None:
+            s = self._cal.session_on(r.session)
+            if s is None or now < s.close_utc:
+                raise ForecastRefused("the session has not closed")
+            day = r.session.isoformat()
+            if any(e.kind == "resolution" and e.body["session"] == day for e in cur):
+                raise ForecastRefused("already resolved")
+
+        return self._append(actor, "resolution", r, check)
+
+
+def _versions(entries: Sequence[ForecastEntry]) -> dict[str, FrozenForecaster]:
+    fs = [FrozenForecaster.model_validate(e.body) for e in entries if e.kind == "version"]
+    return {f.version: f for f in fs}

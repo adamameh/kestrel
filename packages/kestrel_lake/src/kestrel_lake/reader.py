@@ -23,6 +23,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Final
 
+import duckdb
 import pyarrow.parquet as pq
 
 from kestrel_core.adjust import ActionKind, CorporateAction
@@ -90,7 +91,11 @@ def load_bars(
             f"{symbol} {start.isoformat()}..{end.isoformat()} reaches the sealed holdout "
             f"(sealed from {cutoff.isoformat()}); only promotion may read it"
         )
-    con = _sealed_connect(root, grant)
+    return bars_from(_sealed_connect(root, grant), symbol, start, end)
+
+
+def bars_from(con: duckdb.DuckDBPyConnection, symbol: str, start: date, end: date) -> list[Bar]:
+    """Rows of an already scoped connection (kestrel_lake only). Closes it."""
     try:
         rows = con.execute(
             "SELECT ts, open, high, low, close, volume, trade_count, vwap FROM bars_1m "
@@ -120,8 +125,12 @@ def load_actions(
     root: Path, symbols: Iterable[str], *, grant: HoldoutGrant | None = None
 ) -> list[CorporateAction]:
     """Splits and cash dividends with ex_date before the holdout (all with a grant)."""
+    return actions_from(_sealed_connect(root, grant), symbols)
+
+
+def actions_from(con: duckdb.DuckDBPyConnection, symbols: Iterable[str]) -> list[CorporateAction]:
+    """Rows of an already scoped connection (kestrel_lake only). Closes it."""
     wanted = sorted(set(symbols))
-    con = _sealed_connect(root, grant)
     try:
         rows = con.execute(
             "SELECT symbol, ex_date, type, old_rate, new_rate, cash_rate FROM corporate_actions "

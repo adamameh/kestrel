@@ -50,6 +50,7 @@ class HoldoutPolicy(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     holdout_start: date
+    holdout_end: date  # last sealed day; later data is the forward lane (5A.2)
     months: int = Field(ge=12, le=24)
     lake_last_session_when_frozen: date
     frozen_on: date
@@ -65,6 +66,8 @@ def load_policy(path: Path | None = None) -> HoldoutPolicy:
         raise HoldoutSealedError(f"holdout policy unreadable at {path}: {exc}") from exc
     if policy.holdout_start > policy.lake_last_session_when_frozen:
         raise HoldoutSealedError("holdout_start is after the last session it was frozen against")
+    if policy.holdout_end != policy.lake_last_session_when_frozen:
+        raise HoldoutSealedError("holdout_end is not the last session it was frozen against")
     return policy
 
 

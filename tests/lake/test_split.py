@@ -24,7 +24,7 @@ from kestrel_lake.split import (
     verify_tree,
 )
 
-FIRST, LAST = date(2018, 1, 1), date(2026, 12, 31)
+FIRST, LAST = date(2018, 1, 1), date(2026, 12, 18)
 
 
 def _actions(root: Path) -> None:

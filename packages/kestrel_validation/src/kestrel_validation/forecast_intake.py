@@ -1,0 +1,67 @@
+"""Forecast messages -> ledger decisions. Plugs into kestrel_gcp's ``drain`` as its
+``decide`` callback, on the forecasts' own topic (owner), or runs in process for the
+local rehearsal. Same outcomes as research submissions: recorded, refused, duplicate.
+
+A redelivered identical message is a duplicate; a changed one for the same session is
+an edit and is refused. A data or ledger error raises, so the message stays queued
+(and is refused as late once the lock has passed: fail closed).
+"""
+
+from __future__ import annotations
+
+from typing import Annotated, Final, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
+
+from kestrel_models.forecaster import FrozenForecaster
+from kestrel_validation.forecast_ledger import Batch, ForecastLedger, ForecastRefused
+from kestrel_validation.submissions import Outcome
+
+__all__ = ["BatchMessage", "VersionMessage", "decide_forecast"]
+
+MAX_BYTES: Final = 200_000
+_FROZEN = ConfigDict(frozen=True, extra="forbid")
+
+
+class VersionMessage(BaseModel):
+    model_config = _FROZEN
+    kind: Literal["version"] = "version"
+    actor: str = Field(pattern=r"^[a-z0-9][a-z0-9._-]{0,95}$")
+    body: FrozenForecaster
+
+
+class BatchMessage(BaseModel):
+    model_config = _FROZEN
+    kind: Literal["batch"] = "batch"
+    actor: str = Field(pattern=r"^[a-z0-9][a-z0-9._-]{0,95}$")
+    body: Batch
+
+
+_MESSAGE: Final[TypeAdapter[VersionMessage | BatchMessage]] = TypeAdapter(
+    Annotated[VersionMessage | BatchMessage, Field(discriminator="kind")]
+)
+
+
+def decide_forecast(raw: bytes, ledger: ForecastLedger) -> tuple[Outcome, str]:
+    actor = "forecast-drain"
+    if len(raw) > MAX_BYTES:
+        ledger.audit_refusal(actor, "message too large", len(raw))
+        return Outcome.REFUSED, "message too large"
+    try:
+        msg = _MESSAGE.validate_json(raw)
+    except ValidationError as exc:
+        why = f"not a valid forecast message: {exc.error_count()} errors"
+        ledger.audit_refusal(actor, why, len(raw))
+        return Outcome.REFUSED, why
+    body = msg.body.model_dump(mode="json")
+    if any(e.kind == msg.kind and e.body == body for e in ledger.entries()):
+        return Outcome.DUPLICATE, msg.kind
+    who = f"submitted:{msg.actor}"
+    try:
+        if isinstance(msg, VersionMessage):
+            ledger.register(actor=who, forecaster=msg.body)
+        else:
+            ledger.submit(actor=who, batch=msg.body)
+    except ForecastRefused as exc:
+        return Outcome.REFUSED, str(exc)
+    return Outcome.RECORDED, msg.kind

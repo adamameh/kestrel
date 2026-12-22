@@ -34,7 +34,7 @@ import json
 import os
 import re
 import shutil
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, Final
 
@@ -220,6 +220,12 @@ def _policy_start() -> date:
     return load_policy().holdout_start
 
 
+def _policy_end() -> date:
+    from kestrel_lake.holdout import load_policy  # noqa: PLC0415 - avoid import cycle
+
+    return load_policy().holdout_end
+
+
 BATCH_RE: Final = re.compile(r"^batch-\d{4}$")
 
 
@@ -258,6 +264,9 @@ def merge_lakes(research_root: Path, holdout_root: Path, out: Path) -> Path:
         early = pre_holdout_files(b, start)
         if early:  # a holdout batch may only hold rows on/after holdout_start
             raise LakeError(f"{b.name} holds rows before the holdout start: {early[:3]}")
+        late = post_holdout_files(b, _policy_end() + timedelta(days=1))
+        if late:  # owner, 5A.2: forward data never becomes holdout
+            raise LakeError(f"{b.name} holds rows after the holdout end: {late[:3]}")
     for f, dst in _bar_links(research_root, batches, out):
         _link(f, dst, out)
     for name, hname, key in ((SESSIONS, HOLDOUT_SESSIONS, "day"),
