@@ -1,6 +1,6 @@
 # Kestrel Runbook
 
-Status: Phase 3C. No service runs and nothing trades yet. Sections marked
+Status: Phase 4E. No service runs and nothing trades yet. Sections marked
 NOT BUILT describe where the procedure will live; do not rely on them.
 
 ## Halt all trading
@@ -51,19 +51,6 @@ under `entries/`, 90-day retention (NOT locked; lock decision before Phase 11).
 - Checkpoint the head (as governance): run `gcloud auth application-default login
   --impersonate-service-account=kst-governance@<project>.iam.gserviceaccount.com`
   yourself, then add `--write`. It refuses to write if verification fails.
-
-## Phase 3C cloud state (2026-12-22, reported by owner)
-- `terraform apply`: 12 added, 0 destroyed. Firestore databases kestrel-control and
-  kestrel-runtime, buckets kestrel-agent-518402-kestrel-audit-log and
-  kestrel-agent-518402-kestrel-audit-head exist.
-- Kill switches seeded (`seed_kill_switches.py --apply`): global, research, web,
-  trading, opportunities, each `halted=false`.
-- `scripts/smoke_stores.py`: ALL OK.
-- Policy Troubleshooter API enabled (Terraform). IAM checks for kst-orchestrator:
-  audit-log `storage.objects.delete` = NOT_GRANTED. Firestore database checks are
-  not supported by the troubleshooter (INVALID_RESOURCE_NAME); static IAM review
-  shows only the two database-conditioned grants. A real impersonated write test
-  is still OPEN (docs/DECISIONS.md).
 
 ## Smoke test of the stores (owner, after apply)
 `uv run python scripts/smoke_stores.py` (env as above). Touches only `smoke-*`
@@ -156,23 +143,18 @@ uv run python -m kestrel_ingest sync-command --project kestrel-agent-518402   # 
   run it again to resume. Interrupted years are re-fetched in full.
 - The sync command uploads only; it never deletes objects in the bucket. Old
   object versions are deleted 30 days after they stop being current (lifecycle rule).
+- **After the 4E split do not run `download` into `data/lake/`**: it would pull holdout-period
+  rows into the research tree (and `sync-command` would then refuse). See DECISIONS F36.
 - Query: `from kestrel_ingest.query import query; query(Path("data/lake"), "SELECT ...")`.
 
-## Backtests as trials (Phase 4B, local only)
-
-Every backtest is a trial recorded in the append-only trial registry
-(`data/trials/ledger.jsonl`, audit mirror `data/trials/audit.jsonl`, gitignored).
-It uses no network, cloud or broker. Register the hypothesis family once, then run:
-
-    uv run python -m kestrel_validation register-family --id FAMILY \
-        --counterparty "who is on the other side" --why-persists "why the edge persists"
-    uv run python -m kestrel_validation run --spec SPEC.json --risk RISK.json \
-        --start 2024-01-02 --end 2024-12-31 [--equity 100000] [--leverage 1]
-
-- Exit 2: `config/backtest_costs.json` lacks `approved_by`/`approved_on` (owner approves costs).
-- Exit 3: refused. Either the spec's `family_id` is not registered, its hypothesis differs from the registered one, or the window reaches the sealed holdout.
-- Output goes to `data/backtests/<strategy>-<spec>-<costs>-<data>/stress_{1,2,3}x.json`, and each run appends one trial per cost level. The CLI prints the family and global trial counts.
-- Indicators warm up inside the date range, so the first sessions may produce no entries.
+## Backtests as trials (governance runs them all, Phase 4E)
+Every backtest is a trial in the append-only registry (GCS, `trials/` in the
+governance-ledger bucket). Research submits family, `trial_request` and `robustness_request`
+messages on Pub/Sub; the governance job's `drain` runs them (below).
+- `python -m kestrel_validation register-family` and `run` do NOT work with the current
+  `config/governance/stores.json` (gcs backend): they fail with `StoreConfigError`. No research submit CLI exists
+  yet (Phase 5B).
+- `config/backtest_costs.json` must carry `approved_by`/`approved_on`.
 
 ### Sealed holdout
 - Every lake date on or after `holdout_start` in `config/governance/holdout.json` (2025-06-18, frozen) is sealed. Research readers raise or clip, and `run_trial` refuses bars dated there. Only the promotion job (4D) reads it, once per candidate, through `kestrel_validation.promotion.open_holdout`.
@@ -182,24 +164,32 @@ It uses no network, cloud or broker. Register the hypothesis family once, then r
 
 ### Weekly trial cap and robustness runs (Phase 4C)
 - The cap lives in `config/governance/trial_cap.json` (owner: 200 a week globally, 50 per family, ISO week UTC). Changing it is an owner edit to that file. If the file is deleted or invalid, every new trial is refused, which also works as a research halt that needs no code change.
-- A refusal shows in `data/trials/audit.jsonl` as `refused: weekly trial cap reached ...` (action `harness.run_trial` or `trial_registry.trial`).
+- A refusal is audited as `refused: weekly trial cap reached ...` (action `harness.run_trial` or `trial_registry.trial`), under `governance/` in the audit-log bucket.
 - `kestrel_validation.robustness.run_robustness` writes one `robustness` ledger entry per section: cost_stress, bootstrap, regimes, null, perturbation. Perturbed variants are ordinary trials. A perturbation sweep that does not fit the remaining weekly cap is refused whole.
 - Regime periods: `config/governance/regimes.json`. A period may not reach the holdout start.
 
-### Trial registry integrity
-- Check: `TrialRegistry(...).verify(expected_head=...)`. Every read and append re-verifies the chain and fails closed on any edit, reorder or mid-chain deletion. Tail truncation is detectable only against a stored head hash.
-- Never hand-edit `ledger.jsonl`. If it fails to verify, stop research runs and tell the owner.
-- `ledger head differs from the audit-log anchor` means the ledger and `audit.jsonl` disagree: a truncated ledger, or an audit write that failed after a ledger write. Appends stay refused until the owner reconciles them.
-- The registry location is fixed (`data/trials/`); there is no flag to point runs elsewhere.
+### Ledger integrity (trials and gates)
+- Both ledgers are object chains anchored by checkpoints in the audit-head bucket
+  (`ledgers/trials-head.json`, `ledgers/gates-head.json`). Every read and append re-verifies
+  and fails closed. Never hand-edit an object.
+- If verification fails or the head disagrees: stop governance runs, verify the chain, then
+  the owner reconciles the checkpoint. A crash between object create and checkpoint write
+  causes exactly this.
 
-### Promotion gates (Phase 4D, local only)
-- Thresholds: `config/governance/gates.json` (owner, 2026-12-21). If it is missing or invalid, every gate is CANNOT_EVALUATE and nothing can pass. Deleting it also halts promotion without a code change.
-- Evaluate a candidate (governance job): `kestrel_validation.promotion.evaluate_candidate(actor=..., trial_seq=..., trial_hash=...)` with the candidate's 1x trial entry from `data/trials/ledger.jsonl`. It reloads bars, actions and calendar from `data/lake/` and the cost model from `config/backtest_costs.json`. It replays the candidate, then re-runs every spec the family ever recorded on the candidate's window for PBO (fewer than 8 = CANNOT_EVALUATE). Robustness evidence must already be in the ledger (`run_robustness`).
-- The sealed holdout is read only when every in-sample gate passes. That read uses the family's single read even if the holdout then fails or has too few trades.
-- Results: hash-chained `data/gates/gates.jsonl`, anchored in `data/gates/audit.jsonl`. Never hand-edit either file. `gate ledger head differs from the audit-log anchor` or `gate ledger has an unreadable entry` means the files were changed: alerts fall back to ALERT_ONLY. Stop and tell the owner.
-- Status: `kestrel_validation.gates.gate_status(strategy_id)` returns harness_passed, run_config_hash, shadow_start (the exchange date of the pass, which starts the 60-90 day paper shadow clock), paper_auto_enabled and revoked.
-- PAPER_AUTO (paper orders, Phase 8) needs a gate pass, AND an owner approval `paper_auto_enable` with payload `{"strategy_id", "spec_hash", "run_config_hash"}` (the hash is in `gate_status`), decided by the owner named in `gates.json` `approved_by`, consumed through `promotion.enable_paper_auto` within 30 days of the decision, AND the executor running that same spec and run config (equity, risk buckets, leverage, costs). The approval is single use. It is void after any new evaluation or revocation of that strategy. Phase 8 prerequisite: these approvals move to the kestrel-control Firestore, owner-only via IAM. The Firestore flag stays reserved for Phase 11 live trading.
-- Revoke a pass (fail safe, any governance actor): `promotion.revoke_gate(actor=..., strategy_id=..., reason=...)`. This also clears PAPER_AUTO. A revoked strategy may be evaluated again, but its candidate cannot read the holdout a second time, so today it cannot pass again (evaluate_candidate has no path for an owner-approved extra holdout read yet).
+### Promotion gates (Phase 4D/4E)
+- Thresholds: `config/governance/gates.json`. Missing or invalid means every gate is
+  CANNOT_EVALUATE; deleting it halts promotion without a code change.
+- Evaluate a candidate: `scripts/governance_job.py evaluate --seq N --hash H` (below), with
+  the candidate's 1x trial entry. It replays the candidate, re-runs the family for PBO (fewer
+  than 8 = CANNOT_EVALUATE) and recomputes robustness evidence.
+- The holdout is read only when every in-sample gate passes. That uses the family's single
+  read even if the holdout then fails or has too few trades.
+- A pass starts the 60-90 day paper shadow clock; it does not enable PAPER_AUTO, which also
+  needs the owner's `paper_auto_enable` approval (strategy_id, spec_hash, run_config_hash;
+  single use, 30 days).
+- Revoke a pass / enable PAPER_AUTO: NOT BUILT as a command. `promotion.revoke_gate` and
+  `promotion.enable_paper_auto` exist, but `governance_job.py` only has drain and evaluate
+  (DECISIONS F33). To stop activity now, use the kill switch.
 
 ## GitHub repository
 Private repo `github.com/adamameh/kestrel` (created 2026-12-20), all branches
@@ -218,21 +208,21 @@ git push origin --all           # every local branch
 - `main` is updated by fast-forward from the finished phase branch
   (`git checkout main && git merge --ff-only phase-3-data`), then pushed.
 
+## Tests
+While working: `uv run pytest -m "not slow" -q`. Before a commit: `uv run pytest -q`
+(about 14 minutes; CI runs everything).
+
 ## Roll back
 - Code: revert the commit on main; CI must pass before any deploy (deploys need owner approval).
 - Infra: revert the Terraform change, `terraform plan`, review, then `apply` (owner only).
 
-## Current cloud state (as of 2026-12-20, Phase 3A, reported by owner)
-- Project `kestrel-agent-518402`, us-central1. Terraform state in `gs://kestrel-agent-518402-tfstate`.
-- Applied: 29 resources (7 APIs, 12 service accounts, 4 secrets, 4 secret-level
-  read grants, Firestore `(default)`, research-lake bucket). Post-apply plan: no changes.
-- Secrets `alpaca-paper-key-id`, `alpaca-paper-secret-key`, `alpaca-data-key-id`,
-  `alpaca-data-secret-key`: version 1 enabled. Nothing reads them yet (no services deployed).
-- Live IAM verified by owner (2026-12-20): each secret has exactly one
-  secret-level reader. `alpaca-paper-*` -> `svc-executor`, `alpaca-data-*` -> `svc-ingest`.
-  (Project Owner can also read them through the Owner role.)
-- Nothing runs: no Cloud Run, Scheduler, Pub/Sub or BigQuery.
-- Kill-switch flags are NOT seeded in Firestore yet (Phase 3C).
+## Cloud state (owner reports; project kestrel-agent-518402, us-central1)
+- Terraform state in `gs://kestrel-agent-518402-tfstate`. Applied through Phase 4E step 6.
+- Firestore `(default)`, `kestrel-control`, `kestrel-runtime`; audit-log, audit-head,
+  research-lake, holdout and governance-ledger buckets; Pub/Sub trial submissions.
+- Each Alpaca secret has exactly one secret-level reader (`alpaca-paper-*` -> `svc-executor`,
+  `alpaca-data-*` -> `svc-ingest`). Kill switches seeded `halted=false` (2026-12-22).
+- Nothing runs: no Cloud Run or Scheduler.
 
 ## GCP bootstrap (project kestrel-agent-518402, us-central1) - DONE 2026-12-20
 Every command here changes cloud state, except `terraform plan`. Only the owner
@@ -272,23 +262,8 @@ never apply a plan that replaces Firestore). Fix, owner only:
 
 ## Phase 4E: move the holdout behind IAM (owner runs every step, in order)
 P=kestrel-agent-518402. Research identities get NO lake read until step 7.
-STATUS: Phase 4E steps 0-6 done 2026-12-22; steps 7-9 (research lake read + wall test) scheduled after 2026-12-29 once soft-deleted holdout objects expire.
-0. infra/terraform.tfvars (gitignored): add `owner_member = "user:<your email>"` (used only
-   while wall_test = true) and `alert_email = "<your email>"` (governance alerts). Then
-   `cd infra && terraform plan -out=tfplan` (review), `terraform apply tfplan`.
-1. `uv run python scripts/split_holdout.py` (local; writes data/lake_split/research
-   and data/lake_split/holdout/batch-0001).
-2. `gcloud storage rsync --recursive --no-clobber data/lake_split/holdout/batch-0001 gs://$P-kestrel-holdout/batch-0001`
-3. `uv run python scripts/verify_upload.py --tree data/lake_split/holdout/batch-0001 --bucket $P-kestrel-holdout --prefix batch-0001/ --other-prefixes-ok` -> VERIFIED.
-4. `gcloud storage rsync --recursive --delete-unmatched-destination-objects data/lake_split/research gs://$P-kestrel-research-lake/lake`
-   (the one sync that deletes: it removes the holdout objects from the research bucket).
-5. `uv run python scripts/verify_upload.py --tree data/lake_split/research --bucket $P-kestrel-research-lake --prefix lake/ --noncurrent`
-   It lists the WHOLE bucket. Run each printed `gcloud storage rm ...#<generation>`;
-   remove any reported object outside lake/; repeat until VERIFIED.
-6. Only after 3 and 5 say VERIFIED, replace the local lake:
-   `mv data/lake data/lake_full_TO_DELETE && mv data/lake_split/research data/lake`
-   `uv run python scripts/split_holdout.py --check data/lake` (must report 0 files)
-   `rm -rf data/lake_full_TO_DELETE data/lake_split`
+STATUS: steps 0-6 done 2026-12-22 (commands in decisions_archive.md). Steps 7-9 are
+scheduled after 2026-12-29, once soft-deleted holdout objects expire.
 7. tfvars: `grant_research_lake_read = true`, `wall_test = true`; plan + apply.
 8. Grant kst-governance and kst-promotion just in time (below), then
    `uv run python scripts/prove_governance_wall.py --expect-lake-read --with-promotion` -> every line PASS.
@@ -338,6 +313,3 @@ after the last batch become a NEW batch: `batch-000N/` with its own split_manife
 uploaded with `--no-clobber` and verified with `verify_upload.py --prefix batch-000N/
 --other-prefixes-ok`. The promotion merge refuses duplicate bars or session days across
 batches. A tool to build batch N from fresh ingest is not written yet (follow-up).
-
-If a ledger append crashes between object create and checkpoint write, every later
-append fails closed: verify the chain, then the owner rewrites ledgers/<name>-head.json.

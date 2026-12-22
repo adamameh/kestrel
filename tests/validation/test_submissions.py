@@ -106,6 +106,7 @@ def test_governance_runs_the_requested_trial_and_retries_until_the_family_exists
     assert gov.trial_count() == 2
 
 
+@pytest.mark.slow
 def test_robustness_request_runs_with_the_governance_seed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -29,6 +29,7 @@ def test_moments_of_a_known_series() -> None:
     assert sharpe([0.0, 0.0, 0.0]) is None
 
 
+@pytest.mark.slow
 def test_expected_max_sharpe_matches_simulated_max_of_noise() -> None:
     """E[max SR] of N independent noise strategies ~ the closed form with V = 1/T."""
     n, t, reps = 40, 250, 300

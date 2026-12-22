@@ -50,6 +50,8 @@ from kestrel_validation.gates import (
 )
 from kestrel_validation.harness import run_trial
 
+pytestmark = pytest.mark.slow
+
 OWNER = Principal(id="owner", kind=PrincipalKind.HUMAN)
 
 

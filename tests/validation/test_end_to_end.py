@@ -23,6 +23,8 @@ from kestrel_validation.splits import purge_embargo, trade_intervals, walk_forwa
 from kestrel_validation.trials import TrialRegistry
 from kestrel_validation.walkforward import walk_forward
 
+pytestmark = pytest.mark.slow
+
 N_SESSIONS = 200
 DRIFT = 0.00006
 

@@ -103,6 +103,9 @@ pythonpath = ["."]
 addopts = "-ra --strict-markers --strict-config"
 xfail_strict = true
 filterwarnings = ["error"]
+markers = [
+    "slow: known-answer worlds, null/bootstrap and gate worlds (CI and pre-commit full runs include them)",
+]
 
 [[tool.mypy.overrides]]
 module = ["pyarrow", "pyarrow.*"]  # pyarrow ships no type information

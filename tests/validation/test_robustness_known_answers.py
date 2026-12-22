@@ -29,6 +29,8 @@ from kestrel_validation.harness import run_nulls
 from kestrel_validation.null import NullSettings
 from kestrel_validation.robustness import RobustnessReport, RobustnessSettings, run_robustness
 
+pytestmark = pytest.mark.slow
+
 SETTINGS = RobustnessSettings(seed=11, n_nulls=20, bootstrap_paths=200)
 P_MIN = 1 / (SETTINGS.n_nulls + 1)
 

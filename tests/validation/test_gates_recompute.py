@@ -32,6 +32,8 @@ from kestrel_validation.bootstrap import Dist
 from kestrel_validation.gates import EvaluationBody, GateResult, Status
 from kestrel_validation.null import NullResult
 
+pytestmark = pytest.mark.slow
+
 
 @pytest.fixture
 def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Research:
