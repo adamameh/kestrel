@@ -20,7 +20,7 @@ any null or perturbation work.
 Every section writes a ``robustness`` ledger entry, ok or error. A section that
 fails is None in the report, with its error in ``errors`` (the UI shows "n/a").
 The other sections still run. Nothing here passes or fails a candidate: gates and
-thresholds are Phase 4D.
+thresholds are in the Phase 4D gates (gate_checks.py, config/governance/gates.json).
 """
 
 from __future__ import annotations
@@ -163,9 +163,10 @@ def run_robustness(  # noqa: PLR0913 - keyword-only; every input is part of the 
     regimes: RegimeConfig | None = None,
 ) -> RobustnessReport:
     def trial(s: StrategySpec, stress: int) -> TrialOutcome:
+        parent = None if s.spec_hash() == spec.spec_hash() else spec.spec_hash()
         return run_trial(actor=actor, spec=s, bars_1m=bars_1m, actions=actions,
                          calendar=calendar, costs=costs, config=config, stress=stress,
-                         git_sha=git_sha)  # fmt: skip
+                         git_sha=git_sha, perturbation_of=parent)  # fmt: skip
 
     # 1. Cost stress. The 1x run is the candidate trial every other section keys on;
     # if it fails (refused, sealed data, engine error) there is nothing to report on.

@@ -43,11 +43,16 @@ EXIT_NOW = datetime(2026, 12, 21, 19, 12, tzinfo=UTC)  # 14:12 ET
 EXIT_SIGNAL_TS = EXIT_NOW - timedelta(minutes=1)
 
 
+_FIXTURE_SPEC = "f" * 64  # fixture spec hash, ONLY for the PAPER_FILLED format
+
+
 class _FixtureGates:
     """Pretend governance record, ONLY to show the PAPER_FILLED format."""
 
     def get(self, strategy_id: str) -> GateRecord | None:
-        return GateRecord(strategy_id=strategy_id, harness_passed=True)
+        return GateRecord(strategy_id=strategy_id, spec_hash=_FIXTURE_SPEC,
+                          run_config_hash=_FIXTURE_SPEC,
+                          harness_passed=True, paper_auto_enabled=True)  # fmt: skip
 
 
 def _calendar() -> MarketCalendar:
@@ -101,6 +106,8 @@ def fixture_alerts() -> dict[str, TradeAlert]:
         buy_sig,
         requested_mode=ExecMode.PAPER_AUTO,
         gates=_FixtureGates(),
+        spec_hash=_FIXTURE_SPEC,
+        run_config_hash=_FIXTURE_SPEC,
         **common,  # type: ignore[arg-type]
     )
     filled = with_fill(with_submitted(auto, clock=clock), D("520.26"), clock=clock)

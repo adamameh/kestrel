@@ -192,6 +192,15 @@ It uses no network, cloud or broker. Register the hypothesis family once, then r
 - `ledger head differs from the audit-log anchor` means the ledger and `audit.jsonl` disagree: a truncated ledger, or an audit write that failed after a ledger write. Appends stay refused until the owner reconciles them.
 - The registry location is fixed (`data/trials/`); there is no flag to point runs elsewhere.
 
+### Promotion gates (Phase 4D, local only)
+- Thresholds: `config/governance/gates.json` (owner, 2026-12-21). If it is missing or invalid, every gate is CANNOT_EVALUATE and nothing can pass. Deleting it also halts promotion without a code change.
+- Evaluate a candidate (governance job): `kestrel_validation.promotion.evaluate_candidate(actor=..., trial_seq=..., trial_hash=...)` with the candidate's 1x trial entry from `data/trials/ledger.jsonl`. It reloads bars, actions and calendar from `data/lake/` and the cost model from `config/backtest_costs.json`. It replays the candidate, then re-runs every spec the family ever recorded on the candidate's window for PBO (fewer than 8 = CANNOT_EVALUATE). Robustness evidence must already be in the ledger (`run_robustness`).
+- The sealed holdout is read only when every in-sample gate passes. That read uses the family's single read even if the holdout then fails or has too few trades.
+- Results: hash-chained `data/gates/gates.jsonl`, anchored in `data/gates/audit.jsonl`. Never hand-edit either file. `gate ledger head differs from the audit-log anchor` or `gate ledger has an unreadable entry` means the files were changed: alerts fall back to ALERT_ONLY. Stop and tell the owner.
+- Status: `kestrel_validation.gates.gate_status(strategy_id)` returns harness_passed, run_config_hash, shadow_start (the exchange date of the pass, which starts the 60-90 day paper shadow clock), paper_auto_enabled and revoked.
+- PAPER_AUTO (paper orders, Phase 8) needs a gate pass, AND an owner approval `paper_auto_enable` with payload `{"strategy_id", "spec_hash", "run_config_hash"}` (the hash is in `gate_status`), decided by the owner named in `gates.json` `approved_by`, consumed through `promotion.enable_paper_auto` within 30 days of the decision, AND the executor running that same spec and run config (equity, risk buckets, leverage, costs). The approval is single use. It is void after any new evaluation or revocation of that strategy. Phase 8 prerequisite: these approvals move to the kestrel-control Firestore, owner-only via IAM. The Firestore flag stays reserved for Phase 11 live trading.
+- Revoke a pass (fail safe, any governance actor): `promotion.revoke_gate(actor=..., strategy_id=..., reason=...)`. This also clears PAPER_AUTO. A revoked strategy may be evaluated again, but its candidate cannot read the holdout a second time, so today it cannot pass again (evaluate_candidate has no path for an owner-approved extra holdout read yet).
+
 ## GitHub repository
 Private repo `github.com/adamameh/kestrel` (created 2026-12-20), all branches
 pushed; default branch `main`. Only the owner pushes; agents never push or

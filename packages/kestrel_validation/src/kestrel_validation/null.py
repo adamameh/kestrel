@@ -24,12 +24,21 @@ Sampling one null:
    pool runs out, or ``max_rounds`` is reached ("unmatched": reported and left out
    of the distribution).
 
+Collisions (Phase 4D): when two draws collide (inside another trade's hold, or in
+a symbol-session whose daily limit is used up) the engine keeps the EARLIER one.
+To remove that early-bar bias, each collision group (a realized trade plus the
+draws it blocked) keeps one member chosen uniformly at random; the others leave
+the pool, as lost draws always did. Draws lost for other reasons (sizing, risk
+bucket, no stop yet) are simply dropped.
+
 The result is a uniform-random choice among entry bars that can be traded, not an
-exactly uniform draw over every feasible K-set. That is good enough for a null.
+exactly uniform draw over every feasible K-set (measured in
+tests/validation/test_null_uniformity.py: no detectable bias with a daily limit
+only, a small residual bias with overlapping holds). That is good enough for a null.
 
 The candidate's p-value is (1 + #nulls with Sharpe >= candidate) / (1 + #nulls),
 the usual empirical-rank estimate. It never reaches 0. This module reports it and
-passes no verdict; thresholds are Phase 4D.
+passes no verdict; the Phase 4D gates judge it (gate_checks.py).
 
 This module cannot run a backtest itself. ``kestrel_validation.harness.run_nulls``
 passes it the runner and records the result.
@@ -181,17 +190,22 @@ def _member(picks: frozenset[BarKey]) -> EntryOverride:
     return lambda bar: (bar.symbol, bar.ts) in picks
 
 
+def _spans(trades: Sequence[Any], bar_minutes: int) -> list[tuple[BarKey, datetime]]:
+    """(signal bar, exit ts) of every trade."""
+    step = timedelta(minutes=bar_minutes)
+    return [((t.symbol, t.entry_ts - step), t.exit_ts) for t in trades]
+
+
 def _blocked(
-    result: BacktestResult, pool: set[BarKey], bar_minutes: int, max_per_day: int
+    trades: Sequence[Any], pool: set[BarKey], bar_minutes: int, max_per_day: int
 ) -> set[BarKey]:
     """Pool bars the placed trades make untradeable (see the module docstring)."""
-    step = timedelta(minutes=bar_minutes)
     out: set[BarKey] = set()
     per_day: dict[tuple[str, date], int] = {}
     spans: dict[str, list[tuple[datetime, datetime]]] = {}
-    for t in result.trades:
-        spans.setdefault(t.symbol, []).append((t.entry_ts - step, t.exit_ts))
-        k = (t.symbol, MarketCalendar.exchange_date(t.entry_ts - step))
+    for (sym, sig), exit_ts in _spans(trades, bar_minutes):
+        spans.setdefault(sym, []).append((sig, exit_ts))
+        k = (sym, MarketCalendar.exchange_date(sig))
         per_day[k] = per_day.get(k, 0) + 1
     full = {k for k, n in per_day.items() if n >= max_per_day}
     for sym, ts in pool:
@@ -199,6 +213,30 @@ def _blocked(
             a <= ts < b for a, b in spans.get(sym, ())
         ):
             out.add((sym, ts))
+    return out
+
+
+def _blockers(
+    *, trades: Sequence[Any], lost: set[BarKey], bar_minutes: int, max_per_day: int,
+    rng: random.Random,
+) -> dict[BarKey, BarKey]:  # fmt: skip
+    """For each lost draw that COLLIDED with a realized trade, that trade's signal
+    bar: the trade whose hold covers it (same symbol), else, when its symbol-session
+    used up the daily limit, one of that session's trades chosen at random. Draws
+    lost for other reasons (sizing, risk bucket, no stop yet) have no blocker."""
+    spans = _spans(trades, bar_minutes)
+    by_day: dict[tuple[str, date], list[BarKey]] = {}
+    for (sym, sig), _ in spans:
+        by_day.setdefault((sym, MarketCalendar.exchange_date(sig)), []).append((sym, sig))
+    out: dict[BarKey, BarKey] = {}
+    for sym, ts in sorted(lost):
+        hold = [k for k, ex in spans if k[0] == sym and k[1] <= ts < ex]
+        if hold:
+            out[(sym, ts)] = hold[0]
+            continue
+        day = sorted(by_day.get((sym, MarketCalendar.exchange_date(ts)), []))
+        if len(day) >= max_per_day:
+            out[(sym, ts)] = rng.choice(day)
     return out
 
 
@@ -217,13 +255,28 @@ def _one_null(  # noqa: PLR0913 - keyword-only internal step
         lost = picks - realized
         if not lost:
             return returns, rnd
-        if len(lost) > len(rest):
-            return None  # pool exhausted: cannot reach exactly k trades
+        # Random tie-break (Phase 4D): the engine keeps the EARLIER of two colliding
+        # draws. Pick the survivor of each collision group (a realized trade plus
+        # the draws it blocked) uniformly instead; non-survivors leave the pool,
+        # exactly as lost draws always did.
+        groups: dict[BarKey, list[BarKey]] = {}
+        for lo, blocker in _blockers(trades=result.trades, lost=set(lost),
+                                     bar_minutes=bar_minutes, max_per_day=max_per_day,
+                                     rng=rng).items():  # fmt: skip
+            groups.setdefault(blocker, []).append(lo)
+        swapped: set[BarKey] = set()
+        for r in sorted(groups):
+            survivor = rng.choice(sorted([r, *groups[r]]))
+            if survivor != r:
+                swapped.add(r)
+                lost = (lost - {survivor}) | {r}
         chosen -= lost
-        rest -= _blocked(result, rest, bar_minutes, max_per_day)
-        if len(lost) > len(rest):
-            return None
-        fresh = rng.sample(sorted(rest), len(lost))
+        kept = [t for t in result.trades if _spans([t], bar_minutes)[0][0] not in swapped]
+        rest -= _blocked(kept, rest, bar_minutes, max_per_day)
+        need = k - len(chosen)
+        if need > len(rest):
+            return None  # pool exhausted: cannot reach exactly k trades
+        fresh = rng.sample(sorted(rest), need)
         chosen |= set(fresh)
         rest -= set(fresh)
     return None

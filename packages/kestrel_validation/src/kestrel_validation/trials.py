@@ -145,6 +145,10 @@ class TrialBody(BaseModel):
     status: Literal["ok", "error"]
     error: str | None = None
     metrics: TrialMetrics | None = None
+    # Phase 4D (owner): a perturbation variant names its parent's spec hash. The
+    # registry verifies the claim (the spec must be one of perturbations(parent))
+    # and DSR then counts the parent and its variants as ONE cluster.
+    perturbation_of: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
     @property
     def key(self) -> tuple[str, str, str, str]:
@@ -510,6 +514,8 @@ class TrialRegistry:
                 raise RegistryRefusedError("recorded spec is not a valid StrategySpec") from exc
             if real != body.spec_hash:
                 raise RegistryRefusedError("spec_hash does not match the recorded spec")
+            if body.perturbation_of is not None:
+                _check_parent(cur, body)
             why = self._cap_refusal(cur, body.family_id, [body.key])
             if why is not None:
                 raise RegistryRefusedError(why)
@@ -646,23 +652,43 @@ class TrialRegistry:
         return out
 
     def trial_count(self, family_id: str | None = None) -> int:
-        """Distinct trials in the family, or globally. Every holdout read also counts
-        as one trial (owner, Phase 4B): looking at the holdout is a selection step."""
+        """Independent trials (DSR N) in the family, or globally: distinct CLUSTERS
+        (Phase 4D, owner: a proposed spec and its verified perturbation variants
+        are one cluster; independently proposed specs stay separate). Every holdout
+        read also counts as one (owner, Phase 4B). The weekly cap still counts
+        every distinct key, variants included (``weekly_usage``)."""
         reads = sum(
             e.kind == "holdout_read" and (family_id is None or e.body.get("family_id") == family_id)
             for e in self._store.entries()
         )
-        return len({t.key for t in self.trials(family_id)}) + reads
+        return len(set(_clusters(self.trials(family_id)).values())) + reads
+
+    def key_count(self, family_id: str | None = None) -> int:
+        """Distinct trial keys, variants counted one by one (the cap's unit)."""
+        return len({t.key for t in self.trials(family_id)})
 
     def trial_sharpes(self, family_id: str | None = None) -> list[float]:
-        """One Sharpe per distinct trial: the lowest-stress ok run that has one."""
-        best: dict[tuple[str, str, str, str], tuple[int, float]] = {}
-        for t in self.trials(family_id):
+        """One Sharpe per cluster: the proposed spec's (its lowest-stress ok run);
+        if the cluster has no ok proposed run, the best of its variants."""
+        trials = self.trials(family_id)
+        clusters = _clusters(trials)
+        best: dict[TrialKey, tuple[int, float]] = {}
+        for t in trials:
             if t.status != "ok" or t.metrics is None or t.metrics.sharpe is None:
                 continue
             if t.key not in best or t.stress < best[t.key][0]:
                 best[t.key] = (t.stress, t.metrics.sharpe)
-        return [sr for _, sr in best.values()]
+        out: dict[TrialKey, float] = {}
+        variant_best: dict[TrialKey, float] = {}
+        for k, (_, sr) in best.items():
+            c = clusters[k]
+            if c == k:
+                out[c] = sr
+            else:
+                variant_best[c] = max(sr, variant_best.get(c, sr))
+        for c, sr in variant_best.items():
+            out.setdefault(c, sr)
+        return list(out.values())
 
     def robustness_runs(self, family_id: str | None = None) -> list[RobustnessBody]:
         out = []
@@ -692,6 +718,41 @@ def governance_registry() -> TrialRegistry:
         cap,
         problem,
     )
+
+
+def _clusters(trials: Sequence[TrialBody]) -> dict[TrialKey, TrialKey]:
+    """Trial key -> cluster key. A key is a variant only if EVERY record of it
+    names the same parent (an independent proposal of the same spec stays its own
+    cluster); its cluster is the parent spec on the same data, costs and run."""
+    parents: dict[TrialKey, set[str | None]] = {}
+    for t in trials:
+        parents.setdefault(t.key, set()).add(t.perturbation_of)
+    out: dict[TrialKey, TrialKey] = {}
+    for k, ps in parents.items():
+        (p,) = ps if len(ps) == 1 else (None,)
+        out[k] = k if p is None else (p, k[1], k[2], k[3])
+    return out
+
+
+def _check_parent(cur: Sequence[LedgerEntry], body: TrialBody) -> None:
+    """A claimed parent must be an ok, non-variant trial of the same family on the
+    same data, costs and run, and the spec must be one of its perturbations."""
+    from kestrel_validation.perturb import perturbations  # noqa: PLC0415 - no cycle
+
+    parent = next(
+        (TrialBody.model_validate(e.body) for e in cur
+         if e.kind == "trial" and e.body.get("spec_hash") == body.perturbation_of
+         and e.body.get("status") == "ok" and e.body.get("perturbation_of") is None
+         and e.body.get("family_id") == body.family_id
+         and _trial_key(e.body)[1:] == body.key[1:]),
+        None,
+    )  # fmt: skip
+    if parent is None:
+        raise RegistryRefusedError("claimed parent is not an ok proposed trial on the same run")
+    spec = StrategySpec.model_validate(parent.spec)
+    hashes = {v.spec.spec_hash() for v in perturbations(spec) if v.spec is not None}
+    if body.spec_hash not in hashes:
+        raise RegistryRefusedError("spec is not a perturbation of the claimed parent")
 
 
 def _robustness_ok(entries: Sequence[LedgerEntry], key: TrialKey, test: str) -> bool:

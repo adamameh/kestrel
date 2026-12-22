@@ -9,7 +9,7 @@ original length. ``block=1`` is the i.i.d. bootstrap.
 For each block size the report gives the distribution (p5/p50/p95 and the mean)
 of max drawdown (compounded equity), total return and per-session Sharpe over
 ``n_paths`` paths. Owner (Phase 4C): the default report runs block sizes 5, 10 and
-20 sessions, with 2000 paths. Reported only, no verdict (thresholds are 4D).
+20 sessions, with 2000 paths. The Phase 4D Monte Carlo gate judges it.
 """
 
 from __future__ import annotations

@@ -24,7 +24,7 @@ of the baseline per-session Sharpe. Any cliff, or a variant that errored, marks 
 candidate ``fragile``. ``fragile`` is None ("n/a") when it cannot be judged: the
 baseline Sharpe is <= 0 or undefined, no variant ran, or any variant was REFUSED
 (for example the weekly cap filled up mid-sweep under concurrency), because an
-incomplete sweep is neither robust nor fragile. This is reported, not a gate (4D).
+incomplete sweep is neither robust nor fragile. The Phase 4D perturbation gate judges it.
 """
 
 from __future__ import annotations

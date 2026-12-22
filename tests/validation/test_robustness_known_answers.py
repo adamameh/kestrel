@@ -52,7 +52,8 @@ def test_planted_edge_beats_the_null_and_is_not_fragile() -> None:
     assert r.perturbation.worst_degradation is not None
     assert r.perturbation.worst_degradation < 0.5
     # Ledger: 1 candidate trial + 14 perturbation trials; nulls/bootstrap are not trials.
-    assert reg.trial_count() == 1 + r.perturbation.n_run == 15
+    assert reg.key_count() == 1 + r.perturbation.n_run == 15
+    assert reg.trial_count() == 1  # parent + variants = one DSR cluster (4D owner)
     tests = sorted(x.test for x in reg.robustness_runs())
     assert tests == ["bootstrap", "cost_stress", "null", "perturbation", "regimes"]
     assert all(x.status == "ok" for x in reg.robustness_runs())
@@ -111,7 +112,8 @@ def test_cost_stress_degrades_with_explicit_costs() -> None:
     rets = [c.total_return for c in r.cost_stress]
     assert [c.stress for c in r.cost_stress] == [1, 2, 3]
     assert rets[0] > rets[1] > rets[2]  # type: ignore[operator]
-    assert reg.trial_count() == 1 + (r.perturbation.n_run if r.perturbation else 0)
+    assert reg.key_count() == 1 + (r.perturbation.n_run if r.perturbation else 0)
+    assert reg.trial_count() == 1
 
 
 def test_sweep_that_does_not_fit_the_cap_is_refused_whole(

@@ -14,6 +14,12 @@ exceed the owner's weekly cap (``record_trial`` re-checks under the lock).
 ``run_nulls`` runs random-entry null strategies for a candidate that already has an
 ok trial with the same inputs, and records one ``robustness`` entry (ok or error).
 It is the only caller that passes ``entry_override`` to the backtester.
+
+Phase 4D (promotion only, static guard): ``replay_trial`` re-runs a RECORDED trial
+from governance-loaded inputs and refuses unless the result matches the ledger
+(data hash, returns hash, trade and session counts). It records nothing: the trial
+is already in the ledger. ``holdout_backtest`` runs a spec on bars read through a
+live holdout grant; the read itself was recorded by ``promotion.open_holdout``.
 """
 
 from __future__ import annotations
@@ -49,13 +55,17 @@ from kestrel_validation.trials import (
 )
 
 __all__ = [
+    "ReplayMismatchError",
     "TrialOutcome",
     "dsr_for",
+    "holdout_backtest",
+    "replay_trial",
     "returns_sha256",
     "run_nulls",
     "run_trial",
     "session_days",
     "session_returns",
+    "variant_returns",
 ]
 
 
@@ -144,7 +154,10 @@ def run_trial(  # noqa: PLR0913 - keyword-only; every input is part of the recor
     config: BacktestConfig,
     stress: int,
     git_sha: str,
+    perturbation_of: str | None = None,
 ) -> TrialOutcome:
+    """``perturbation_of``: the parent spec hash when this is a perturbation
+    variant (verified by the registry; DSR clusters it with the parent)."""
     registry = governance_registry()
     fam = registry.family(spec.family_id)
     if fam is None:
@@ -176,6 +189,7 @@ def run_trial(  # noqa: PLR0913 - keyword-only; every input is part of the recor
         "git_sha": git_sha,
         "config_hash": config_hash(spec, costs, config.as_json(), stress),
         "cost_hash": costs.cost_hash(),
+        "perturbation_of": perturbation_of,
     }
     try:
         result = run_backtest(
@@ -341,3 +355,88 @@ def dsr_for(spec: StrategySpec, returns: Sequence[float]) -> DsrReport:
         family_trials=reg.trial_count(fam), family_sharpes=reg.trial_sharpes(fam),
         global_trials=reg.trial_count(), global_sharpes=reg.trial_sharpes(),
     )  # fmt: skip
+
+
+class ReplayMismatchError(RegistryRefusedError):
+    """A governance replay does not reproduce the recorded trial."""
+
+
+def replay_trial(  # noqa: PLR0913 - keyword-only; the recorded trial's inputs
+    *,
+    body: TrialBody,
+    spec: StrategySpec,
+    bars_1m: Mapping[str, Sequence[Bar]],
+    actions: Sequence[CorporateAction],
+    calendar: MarketCalendar,
+    costs: CostModel,
+    config: BacktestConfig,
+) -> tuple[BacktestResult, tuple[date, ...], tuple[float, ...]]:
+    """PROMOTION ONLY. Re-run the recorded ok trial ``body`` and prove the inputs
+    are the recorded ones. Raises ReplayMismatchError otherwise. No ledger write."""
+    if body.status != "ok" or body.metrics is None:
+        raise ReplayMismatchError("only an ok trial with metrics can be replayed")
+    if spec.spec_hash() != body.spec_hash:
+        raise ReplayMismatchError("spec differs from the recorded trial")
+    if costs.cost_hash() != body.cost_hash:
+        raise ReplayMismatchError("cost model differs from the recorded trial")
+    bars_1m = _universe_bars(spec, bars_1m)
+    sessions = session_days(calendar, bars_1m)
+    if run_hash(_run_cfg(config, sessions)) != body.key[3]:
+        raise ReplayMismatchError("run config or session window differs from the recorded trial")
+    result = run_backtest(
+        spec, bars_1m=bars_1m, actions=actions, calendar=calendar, costs=costs,
+        config=config, stress=body.stress, git_sha=body.git_sha,
+    )  # fmt: skip
+    if result.stamp.data_hash != body.data_hash:
+        raise ReplayMismatchError("data differs from the recorded trial (data hash)")
+    returns = session_returns(result, sessions)
+    m = body.metrics
+    if (returns_sha256(returns) != m.returns_sha256 or len(result.trades) != m.n_trades
+            or len(sessions) != m.n_sessions):  # fmt: skip
+        raise ReplayMismatchError("replay does not reproduce the recorded returns")
+    return result, tuple(sessions), returns
+
+
+def holdout_backtest(  # noqa: PLR0913 - keyword-only
+    *,
+    spec: StrategySpec,
+    bars_1m: Mapping[str, Sequence[Bar]],
+    actions: Sequence[CorporateAction],
+    calendar: MarketCalendar,
+    costs: CostModel,
+    config: BacktestConfig,
+    stress: int,
+    git_sha: str,
+) -> tuple[BacktestResult, tuple[date, ...], tuple[float, ...]]:
+    """PROMOTION ONLY (static guard), inside ``open_holdout``: the bars come from a
+    live grant. Not a trial record; the holdout read already counts as one."""
+    bars_1m = _universe_bars(spec, bars_1m)
+    sessions = session_days(calendar, bars_1m)
+    result = run_backtest(
+        spec, bars_1m=bars_1m, actions=actions, calendar=calendar, costs=costs,
+        config=config, stress=stress, git_sha=git_sha,
+    )  # fmt: skip
+    return result, tuple(sessions), session_returns(result, sessions)
+
+
+def variant_returns(  # noqa: PLR0913 - keyword-only
+    *,
+    spec: StrategySpec,
+    bars_1m: Mapping[str, Sequence[Bar]],
+    actions: Sequence[CorporateAction],
+    calendar: MarketCalendar,
+    costs: CostModel,
+    config: BacktestConfig,
+    sessions: Sequence[date],
+    git_sha: str,
+) -> tuple[float, ...]:
+    """PROMOTION ONLY (static guard). A family variant re-run on the CANDIDATE's
+    window, data, costs and run config, as per-session returns over the
+    candidate's sessions, for PBO. Not a trial record (the variant already is
+    one); the gate job's inputs are governance-loaded."""
+    bars_1m = _universe_bars(spec, bars_1m)
+    result = run_backtest(
+        spec, bars_1m=bars_1m, actions=actions, calendar=calendar, costs=costs,
+        config=config, stress=1, git_sha=git_sha,
+    )  # fmt: skip
+    return session_returns(result, sessions)

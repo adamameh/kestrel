@@ -9,9 +9,12 @@ report the total variation distance (TVD) to uniform. For scale, we also report
 the TVD of N truly uniform draws (pure sampling noise).
 
 The sampler is NOT exactly uniform. When two draws collide (same day, or inside
-another trade's hold), the engine keeps the EARLIER one, so early bars are
-favoured. These tests measure the size of that bias and bound it. Results are in
-DECISIONS.md.
+another trade's hold), the engine keeps the EARLIER one. Phase 4D added a random
+tie-break: the survivor of each collision group is chosen uniformly. Measured
+(N=20000): case 1 (daily limit only) went from TVD 0.062 to 0.020, near the
+sampling noise of 0.015. Case 2 (with a hold) went from 0.076 to 0.050: still
+about 3x noise, so a residual bias from overlapping holds remains. These tests
+bound it. Results are in DECISIONS.md.
 """
 
 from __future__ import annotations
@@ -130,20 +133,24 @@ def _measure(
 
 
 @pytest.mark.parametrize(
-    ("days", "bars", "k", "per_day", "hold", "max_tvd"),
+    ("days", "bars", "k", "per_day", "hold", "max_tvd", "biased"),
     [
-        # Measured (N=20000): tvd 0.062 vs uniform noise 0.015, drop 0.
-        (3, 4, 2, 1, 0, 0.09),  # daily limit only: 48 feasible sets
-        # Measured: tvd 0.076 vs noise 0.017, drop 0.0008.
-        (2, 5, 3, 2, 1, 0.11),  # daily limit 2 plus a 1-bar hold: overlaps also collide
+        # Measured (N=20000), 4D tie-break: tvd 0.020 vs uniform noise 0.015, drop 0.
+        # (4C, earliest-wins: 0.062.) Within noise: no detectable bias left.
+        (3, 4, 2, 1, 0, 0.03, False),  # daily limit only: 48 feasible sets
+        # Measured, 4D: tvd 0.050 vs noise 0.017, drop 0. (4C: 0.076, drop 0.0008.)
+        (2, 5, 3, 2, 1, 0.065, True),  # daily limit 2 plus a 1-bar hold
     ],
 )
 def test_pruned_sampler_distance_from_uniform(  # noqa: PLR0913, PLR0917 - parametrized case
-    days: int, bars: int, k: int, per_day: int, hold: int, max_tvd: float
+    days: int, bars: int, k: int, per_day: int, hold: int, max_tvd: float, biased: bool
 ) -> None:
     tvd, noise, n_sets, drop = _measure(days, bars, k, per_day, hold)
     print(f"\nfeasible={n_sets} tvd={tvd:.4f} uniform-noise={noise:.4f} drop={drop:.4f}")  # noqa: T201
     assert noise < 0.03  # sanity: N is large enough to see a bias
-    assert tvd > 2 * noise  # the bias is real (the docs say "not exactly uniform")
-    assert tvd < max_tvd  # ...and bounded
+    if biased:
+        assert tvd > 2 * noise  # residual bias with holds is real (documented)
+    else:
+        assert tvd < 2 * noise  # indistinguishable from uniform at this N
+    assert tvd < max_tvd
     assert drop < 0.01

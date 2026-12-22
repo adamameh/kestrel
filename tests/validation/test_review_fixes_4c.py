@@ -81,7 +81,8 @@ def test_run_robustness_twice_is_refused_up_front() -> None:
         run_robustness(**w.inputs(spec), settings=s.model_copy(update={"seed": 2}))
     new = reg.entries()[n:]
     assert all(e.kind == "trial" for e in new)  # only the free cost-stress reruns
-    assert reg.trial_count() == 1 + 14
+    assert reg.key_count() == 1 + 14  # every variant hits the weekly cap
+    assert reg.trial_count() == 1  # but is one DSR cluster with its parent (4D owner)
 
 
 # 3. Null runs carry a different config hash than the strategy's own run.
@@ -193,9 +194,9 @@ def test_blocked_drops_open_position_bars_and_full_days() -> None:
         trades: tuple[T, ...]
 
     res = R((T("QQQ", t0 + step * 3, t0 + step * 6),))  # signal bar 2, exits at bar 6
-    two_a_day = _blocked(res, pool, 1, max_per_day=2)  # type: ignore[arg-type]
+    two_a_day = _blocked(res.trades, pool, 1, max_per_day=2)
     assert two_a_day == {("QQQ", t0 + step * i) for i in (2, 3, 4, 5)}  # [signal, exit)
-    one_a_day = _blocked(res, pool, 1, max_per_day=1)  # type: ignore[arg-type]
+    one_a_day = _blocked(res.trades, pool, 1, max_per_day=1)
     assert one_a_day == {("QQQ", t0 + step * i) for i in range(10)}  # whole day full
     assert ("QQQ", t0 + timedelta(days=1)) not in one_a_day
 

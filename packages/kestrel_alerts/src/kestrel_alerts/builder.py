@@ -12,7 +12,11 @@ a fixed order and the FIRST failing rule is the one reported on a BLOCKED alert:
 5. risk buckets (kestrel_core.risk.RiskBook.check; REJECT blocks, SHRINK reduces)
 
 Execution mode: PAPER_AUTO is granted only when the strategy's gate record says the
-Phase 4 harness passed. Anything else (no record, not passed, reader error) runs as
+Phase 4 gates passed AND the owner enabled PAPER_AUTO for that exact spec hash and
+run-config hash (Phase 4D: approval ``paper_auto_enable``, single use) AND the
+caller runs that same spec and run config (equity, risk buckets, leverage, costs).
+Passing the gates alone only starts the paper shadow clock. Anything else (no
+record, not passed, not enabled, other spec or config, reader error) runs as
 ALERT_ONLY, which means no order exists.
 """
 
@@ -115,22 +119,32 @@ class SizingPolicy:
 
 
 class GateRecord(BaseModel):
-    """Read-only view of a strategy's Phase 4 gate result (written by governance only)."""
+    """Read-only view of a strategy's Phase 4 gate result (written by governance only:
+    kestrel_validation.gates.gate_status gives the fields of the same names)."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     strategy_id: StrategyId
+    spec_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
+    run_config_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
     harness_passed: bool
+    paper_auto_enabled: bool = False  # owner approval consumed for THIS spec hash
 
 
 class GateReader(Protocol):
     def get(self, strategy_id: str) -> GateRecord | None: ...
 
 
-def resolve_exec_mode(
-    strategy_id: str, requested: ExecMode, gates: GateReader | None
+def resolve_exec_mode(  # noqa: PLR0911 - one return per refusal reason
+    strategy_id: str,
+    requested: ExecMode,
+    gates: GateReader | None,
+    spec_hash: str | None = None,
+    run_config_hash: str | None = None,
 ) -> tuple[ExecMode, str | None]:
-    """Return the granted mode and, if downgraded, why. Fails closed to ALERT_ONLY."""
+    """Return the granted mode and, if downgraded, why. Fails closed to ALERT_ONLY.
+    ``spec_hash`` and ``run_config_hash`` (kestrel_core.run_config) describe what is
+    actually running; PAPER_AUTO needs both to equal the passed, owner-enabled ones."""
     if requested is ExecMode.ALERT_ONLY:
         return ExecMode.ALERT_ONLY, None
     if gates is None:
@@ -141,6 +155,12 @@ def resolve_exec_mode(
         return ExecMode.ALERT_ONLY, "PAPER_AUTO refused: gate record unreadable"
     if rec is None or rec.strategy_id != strategy_id or rec.harness_passed is not True:
         return ExecMode.ALERT_ONLY, "PAPER_AUTO refused: Phase 4 harness not passed"
+    if spec_hash is None or rec.spec_hash != spec_hash:
+        return ExecMode.ALERT_ONLY, "PAPER_AUTO refused: running spec differs from the passed spec"
+    if run_config_hash is None or rec.run_config_hash != run_config_hash:
+        return ExecMode.ALERT_ONLY, "PAPER_AUTO refused: run config differs from the passed one"
+    if rec.paper_auto_enabled is not True:
+        return ExecMode.ALERT_ONLY, "PAPER_AUTO refused: owner has not enabled PAPER_AUTO"
     return ExecMode.PAPER_AUTO, None
 
 
@@ -200,12 +220,16 @@ def build_entry_alert(  # noqa: PLR0911, PLR0913 - one return per rule, in order
     requested_mode: ExecMode = ExecMode.ALERT_ONLY,
     gates: GateReader | None = None,
     catalyst: CatalystFlags | None = None,
+    spec_hash: str | None = None,
+    run_config_hash: str | None = None,
 ) -> TradeAlert:
     now = clock.now()
     if sig.signal_ts > now:
         raise ValueError("signal_ts is in the future: lookahead bug upstream")
     equity = require_decimal("equity", account.equity)
-    mode, downgrade = resolve_exec_mode(sig.strategy_id, requested_mode, gates)
+    mode, downgrade = resolve_exec_mode(
+        sig.strategy_id, requested_mode, gates, spec_hash, run_config_hash
+    )
     notes: tuple[str, ...] = (downgrade,) if downgrade else ()
 
     def blocked(rule: BlockedRule, detail: str, sizing: SizingInfo | None = None) -> TradeAlert:
@@ -291,18 +315,22 @@ def build_entry_alert(  # noqa: PLR0911, PLR0913 - one return per rule, in order
     )
 
 
-def build_exit_alert(
+def build_exit_alert(  # noqa: PLR0913 - keyword-only deps
     sig: ExitSignal,
     *,
     clock: Clock,
     requested_mode: ExecMode = ExecMode.ALERT_ONLY,
     gates: GateReader | None = None,
+    spec_hash: str | None = None,
+    run_config_hash: str | None = None,
 ) -> TradeAlert:
     """Exits are never blocked: kill switches never stop risk reduction."""
     now = clock.now()
     if sig.signal_ts > now:
         raise ValueError("signal_ts is in the future: lookahead bug upstream")
-    mode, downgrade = resolve_exec_mode(sig.strategy_id, requested_mode, gates)
+    mode, downgrade = resolve_exec_mode(
+        sig.strategy_id, requested_mode, gates, spec_hash, run_config_hash
+    )
     side = OrderSide.SELL if sig.direction is Direction.LONG else OrderSide.BUY
     fill = (
         FillStatus(state=FillState.NOT_SUBMITTED)

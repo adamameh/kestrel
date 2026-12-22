@@ -19,6 +19,8 @@ RESEARCH = ROOT / "services/research/src/kestrel_research"
 BACKTESTER = ROOT / "services/backtester/src/kestrel_backtester"
 PROMOTION = VALIDATION / "promotion.py"
 TRIALS = VALIDATION / "trials.py"
+GATES = VALIDATION / "gates.py"
+HARNESS = VALIDATION / "harness.py"
 
 
 def _files() -> list[Path]:
@@ -133,6 +135,9 @@ def test_only_governance_builds_registry_stores() -> None:
         if p in (TRIALS, VALIDATION / "local_audit.py"):
             continue
         _, _, used = _names(p)
+        if p == GATES:  # the gate ledger's own audit anchor (Phase 4D)
+            assert used & banned == {"JsonlAuditLog"}, _rel(p)
+            continue
         assert not banned & used, _rel(p)
         if p != TRIALS:
             assert "TrialRegistry(" not in p.read_text(), _rel(p)
@@ -192,3 +197,40 @@ def test_executor_builds_engines_only_through_signal_path() -> None:
         if p != signal_path:
             assert "SignalEngine" not in used, f"{_rel(p)}: use build_signal_engine"
             assert "on_bar" not in used, f"{_rel(p)}: use signal_path.decide"
+
+
+# ----------------------------------------------------------------- Phase 4D
+def test_only_governance_writes_gate_records() -> None:
+    """Rule 12: the gate store, its location and its writers stay in gates.py and
+    promotion.py. Everyone else may only READ through gate_status."""
+    store_names = {"GateStore", "JsonlGateLedger", "InMemoryGateLedger", "GATES_DIR",
+                   "GATES_PATH", "_governance_gate_store", "_status_of"}  # fmt: skip
+    writers = {"evaluate_candidate", "enable_paper_auto", "revoke_gate", "LAKE_ROOT",
+               "COSTS_PATH"}  # fmt: skip
+    for p in [*_files(), *sorted((ROOT / "scripts").rglob("*.py"))]:
+        _, _, used = _names(p)
+        if p in (GATES, PROMOTION):
+            continue
+        assert not store_names & used, f"{_rel(p)} may not build or locate the gate store"
+        assert not writers & used, f"{_rel(p)} may not request gate writes directly"
+        text = p.read_text()
+        assert "GateStore(" not in text, _rel(p)
+    _, names, used = _names(PROMOTION)
+    assert "kestrel_validation.gates._governance_gate_store" in names
+
+
+def test_only_promotion_replays_or_runs_the_holdout() -> None:
+    for p in _files():
+        if p in (HARNESS, PROMOTION):
+            continue
+        _, _, used = _names(p)
+        assert not {"replay_trial", "holdout_backtest", "variant_returns"} & used, _rel(p)
+
+
+def test_gate_thresholds_are_read_only_from_governance_config() -> None:
+    """No source file may hard-code a gate threshold by building GateConfig itself."""
+    for p in _files():
+        if p == GATES:
+            continue
+        assert "GateConfig(" not in p.read_text(), _rel(p)
+        assert "GateConfig.model_validate" not in p.read_text(), _rel(p)

@@ -40,7 +40,9 @@ class PromotionThresholds(BaseModel):
 
 
 class GateEvidence(BaseModel):
-    """Written by governance (harness, shadow start); read-only here."""
+    """Written by governance (harness, shadow start); read-only here. Phase 4D:
+    ``kestrel_validation.gates.gate_status`` gives ``harness_passed`` and
+    ``shadow_start`` (the exchange date of the gate pass)."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 

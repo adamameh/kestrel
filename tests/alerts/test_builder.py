@@ -223,10 +223,23 @@ def test_rule_order_kill_switch_first(
 # --------------------------------------------------------------- exec mode
 
 
+SPEC = "a" * 64  # the running spec's hash (fixture)
+RUN = "d" * 64  # the running run-config hash (fixture)
+
+
+def _rec(sid: str = "fixture-orb", *, passed: bool = True, enabled: bool = True,
+         spec: str = SPEC, run: str = RUN) -> GateRecord:  # fmt: skip
+    return GateRecord(strategy_id=sid, spec_hash=spec, run_config_hash=run,
+                      harness_passed=passed,
+                      paper_auto_enabled=enabled)  # fmt: skip
+
+
 def test_paper_auto_refused_without_harness_pass(build: Build) -> None:
-    not_passed = Gates(GateRecord(strategy_id="fixture-orb", harness_passed=False))
+    not_passed = Gates(_rec(passed=False))
     for gates in (None, Gates(None), Gates(fail=True), not_passed):
-        a = build(requested_mode=ExecMode.PAPER_AUTO, gates=gates)
+        a = build(
+            requested_mode=ExecMode.PAPER_AUTO, gates=gates, spec_hash=SPEC, run_config_hash=RUN
+        )
         assert a.exec_mode is ExecMode.ALERT_ONLY
         assert a.fill.state is FillState.NOT_SUBMITTED
         assert a.notes
@@ -237,15 +250,40 @@ def test_paper_auto_refused_for_other_strategys_record() -> None:
     mode, _ = resolve_exec_mode(
         "fixture-orb",
         ExecMode.PAPER_AUTO,
-        Gates(GateRecord(strategy_id="other", harness_passed=True)),
+        Gates(_rec("other")),
+        SPEC,
+        RUN,
     )
     assert mode is ExecMode.ALERT_ONLY
+
+
+def test_gate_pass_alone_does_not_enable_paper_auto() -> None:
+    """Phase 4D (owner): passing the gates starts the shadow clock; PAPER_AUTO also
+    needs the owner's paper_auto_enable for the SAME spec hash, and the caller must
+    run that spec with the same run config (equity, risk buckets, leverage, costs)."""
+    cases = [
+        (_rec(enabled=False), SPEC, RUN, "owner has not enabled"),
+        (_rec(), "b" * 64, RUN, "running spec differs"),
+        (_rec(), None, RUN, "running spec differs"),
+        (_rec(spec="c" * 64), SPEC, RUN, "running spec differs"),
+        (_rec(), SPEC, "e" * 64, "run config differs"),
+        (_rec(), SPEC, None, "run config differs"),
+        (_rec(run="f" * 64), SPEC, RUN, "run config differs"),
+    ]
+    for rec, running, run, why in cases:
+        mode, note = resolve_exec_mode("fixture-orb", ExecMode.PAPER_AUTO, Gates(rec), running,
+                                       run)  # fmt: skip
+        assert mode is ExecMode.ALERT_ONLY
+        assert note is not None
+        assert why in note
 
 
 def test_paper_auto_granted_after_harness_pass_then_fill(build: Build, clock: FakeClock) -> None:
     a = build(
         requested_mode=ExecMode.PAPER_AUTO,
-        gates=Gates(GateRecord(strategy_id="fixture-orb", harness_passed=True)),
+        gates=Gates(_rec()),
+        spec_hash=SPEC,
+        run_config_hash=RUN,
     )
     assert a.exec_mode is ExecMode.PAPER_AUTO
     assert a.fill.state is FillState.PAPER_PENDING  # no order exists until executor acks
