@@ -28,3 +28,15 @@ output "audit_log_bucket" {
 output "audit_head_bucket" {
   value = google_storage_bucket.audit_head.name
 }
+
+output "governance_ledger_bucket" {
+  value = google_storage_bucket.governance_ledger.name
+}
+
+output "holdout_bucket" {
+  value = google_storage_bucket.holdout.name
+}
+
+output "submissions_topic" {
+  value = google_pubsub_topic.submissions.name
+}

@@ -450,8 +450,11 @@ def test_a_reconciliation_failure_is_still_recorded_as_an_error_trial(
     monkeypatch.setattr(harness_mod, "run_backtest", drifting)
     reg, _ = registry()
     register(reg)
-    with pytest.raises(ValueError, match="reconcile"):
+    # 4E: a recorded failure raises TrialFailed (a decided outcome for the drain),
+    # chained to the original error.
+    with pytest.raises(harness_mod.TrialFailed, match="reconcile") as info:
         World(1, 5, drift=0.0).trial(window_spec(10, 40))
+    assert isinstance(info.value.__cause__, ValueError)
     (t,) = reg.trials()
     assert t.status == "error"
     assert t.metrics is None

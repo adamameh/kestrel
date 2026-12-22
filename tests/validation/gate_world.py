@@ -150,7 +150,15 @@ class Research:
             run_trial(**self.inputs(spec), stress=1)
 
     def robustness(self, spec: StrategySpec, **over: Any) -> RobustnessReport:
-        return run_robustness(**{**self.inputs(spec), "settings": SETTINGS, **over})
+        if over:
+            return run_robustness(**{**self.inputs(spec), "settings": SETTINGS, **over})
+        # 4E: governance runs the suite (its inputs, its seed) for a trial it ran.
+        from kestrel_validation.harness import run_trial  # noqa: PLC0415
+
+        run_trial(**self.inputs(spec), stress=1)
+        e = self.candidate_entry(spec)
+        return promotion.run_requested_robustness(actor="research-lead", trial_seq=e.seq,
+                                                  trial_hash=e.hash)  # fmt: skip
 
     def candidate_entry(self, spec: StrategySpec) -> LedgerEntry:
         reg, _ = registry()
@@ -183,6 +191,8 @@ def prepare(tmp_path: Path, monkeypatch: Any) -> Research:
     rp.write_text(json.dumps(TEST_REGIMES))
     monkeypatch.setattr(regimes, "REGIMES_PATH", rp)
     write_costs(promotion.COSTS_PATH)
+    small = {"n_nulls": SETTINGS.n_nulls, "bootstrap_paths": SETTINGS.bootstrap_paths}
+    monkeypatch.setattr(promotion, "ROBUSTNESS_DEFAULTS", small)
     return Research(promotion.LAKE_ROOT)
 
 

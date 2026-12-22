@@ -1,12 +1,14 @@
 [project]
 name = "kestrel-gcp"
 version = "0.0.0"
-description = "Kestrel GCP adapters: Firestore safety stores and the GCS audit sink."
+description = "Kestrel GCP adapters: Firestore safety stores, the GCS audit sink, governance stores and the submissions transport."
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "google-cloud-firestore==2.34.3",
+    "google-cloud-pubsub==2.44.1",
     "google-cloud-storage==3.18.2",
     "kestrel-core",
+    "kestrel-validation",
 ]
 
 [build-system]
@@ -18,3 +20,4 @@ packages = ["src/kestrel_gcp"]
 
 [tool.uv.sources]
 kestrel-core = { workspace = true }
+kestrel-validation = { workspace = true }

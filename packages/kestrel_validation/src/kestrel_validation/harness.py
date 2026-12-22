@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
@@ -44,6 +44,7 @@ from kestrel_validation.dsr import DsrReport, deflated_sharpe
 from kestrel_validation.null import NullResult, NullSettings, simulate_nulls
 from kestrel_validation.stats import kurtosis, sharpe, skewness
 from kestrel_validation.trials import (
+    DependencyMissing,
     LedgerEntry,
     RegistryRefusedError,
     RobustnessBody,
@@ -143,6 +144,15 @@ def _data_hash_of(
     return data_hash(bars_1m, actions, [s for s in infos if s is not None])
 
 
+class TrialFailed(RuntimeError):  # noqa: N818 - names the recorded outcome
+    """The backtest failed AND its error trial is recorded (``entry``). A decided
+    outcome for the governance drain (4E), unlike a failure to record."""
+
+    def __init__(self, entry: LedgerEntry, message: str) -> None:
+        super().__init__(f"trial failed (recorded as seq {entry.seq}): {message}")
+        self.entry = entry
+
+
 def run_trial(  # noqa: PLR0913 - keyword-only; every input is part of the record
     *,
     actor: str,
@@ -162,7 +172,7 @@ def run_trial(  # noqa: PLR0913 - keyword-only; every input is part of the recor
     fam = registry.family(spec.family_id)
     if fam is None:
         _refuse(registry, actor, spec, "family not registered")
-        raise RegistryRefusedError(f"family {spec.family_id} is not registered (no test)")
+        raise DependencyMissing(f"family {spec.family_id} is not registered (no test)")
     if fam.hypothesis != spec.hypothesis:
         _refuse(registry, actor, spec, "hypothesis differs from the registered family")
         raise RegistryRefusedError("spec hypothesis differs from its registered family")
@@ -208,8 +218,8 @@ def run_trial(  # noqa: PLR0913 - keyword-only; every input is part of the recor
             **base, "data_hash": dh, "status": "error",
             "error": f"{type(exc).__name__}: {exc}"[:500],
         })  # fmt: skip
-        registry.record_trial(actor=actor, body=body)
-        raise
+        entry = registry.record_trial(actor=actor, body=body)
+        raise TrialFailed(entry, f"{type(exc).__name__}: {exc}") from exc
     body = TrialBody.model_validate(
         {**base, "data_hash": result.stamp.data_hash, "status": "ok", "metrics": metrics}
     )
@@ -284,6 +294,30 @@ def _run_cfg(config: BacktestConfig, sessions: Sequence[date]) -> dict[str, obje
             "last_session": sessions[-1].isoformat()}  # fmt: skip
 
 
+def null_runner(  # noqa: PLR0913 - keyword-only; the candidate's exact inputs
+    *,
+    spec: StrategySpec,
+    bars_1m: Mapping[str, Sequence[Bar]],
+    actions: Sequence[CorporateAction],
+    calendar: MarketCalendar,
+    costs: CostModel,
+    config: BacktestConfig,
+    git_sha: str,
+    sessions: Sequence[date],
+) -> Callable[[EntryOverride], tuple[BacktestResult, tuple[float, ...]]]:
+    """The random-entry backtest used by ``run_nulls`` and by the gate job's
+    recomputation (recompute.py): one definition, so both run the same nulls."""
+
+    def backtest(override: EntryOverride) -> tuple[BacktestResult, tuple[float, ...]]:
+        res = run_backtest(
+            spec, bars_1m=bars_1m, actions=actions, calendar=calendar, costs=costs,
+            config=config, stress=1, git_sha=git_sha, entry_override=override,
+        )  # fmt: skip
+        return res, session_returns(res, sessions)
+
+    return backtest
+
+
 def run_nulls(  # noqa: PLR0913 - keyword-only; the candidate's exact inputs
     *,
     actor: str,
@@ -320,13 +354,9 @@ def run_nulls(  # noqa: PLR0913 - keyword-only; the candidate's exact inputs
         _refuse(registry, actor, spec, "null inputs differ from the candidate's trial")
         raise RegistryRefusedError("null runs must use the candidate trial's exact inputs")
 
-    def backtest(override: EntryOverride) -> tuple[BacktestResult, tuple[float, ...]]:
-        res = run_backtest(
-            spec, bars_1m=bars_1m, actions=actions, calendar=calendar, costs=costs,
-            config=config, stress=1, git_sha=git_sha, entry_override=override,
-        )  # fmt: skip
-        return res, session_returns(res, sessions)
-
+    backtest = null_runner(spec=spec, bars_1m=bars_1m, actions=actions, calendar=calendar,
+                           costs=costs, config=config, git_sha=git_sha,
+                           sessions=sessions)  # fmt: skip
     rb = {"family_id": spec.family_id, "strategy_id": spec.strategy_id, "spec_hash": key[0],
           "data_hash": key[1], "cost_hash": key[2], "run_hash": key[3], "test": "null",
           "params": settings.as_json()}  # fmt: skip

@@ -1,0 +1,15 @@
+{
+  "backend": "gcs",
+  "project": "kestrel-agent-518402",
+  "ledger_bucket": "kestrel-agent-518402-kestrel-governance-ledger",
+  "audit_bucket": "kestrel-agent-518402-kestrel-audit-log",
+  "head_bucket": "kestrel-agent-518402-kestrel-audit-head",
+  "holdout_bucket": "kestrel-agent-518402-kestrel-holdout",
+  "governance_sa": "kst-governance@kestrel-agent-518402.iam.gserviceaccount.com",
+  "promotion_sa": "kst-promotion@kestrel-agent-518402.iam.gserviceaccount.com",
+  "submissions_topic": "kestrel-trial-submissions",
+  "submissions_subscription": "kestrel-trial-submissions-governance",
+  "impersonate": true,
+  "approved_by": "adam",
+  "approved_on": "2026-12-21"
+}

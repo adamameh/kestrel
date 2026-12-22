@@ -6,8 +6,9 @@ from governance: the spec, run window and risk config from the trial ledger; the
 bars, corporate actions and calendar from the fixed lake (``LAKE_ROOT``); the cost
 model from the owner-approved file (``COSTS_PATH``); thresholds from
 ``config/governance/gates.json``. The candidate and every family variant used for
-PBO are replayed and must reproduce their recorded returns exactly. Robustness
-evidence (bootstrap, nulls, perturbation, regimes) is read from the ledger.
+PBO are replayed and must reproduce their recorded returns exactly. Bootstrap,
+null and regime evidence is recomputed by the gate job from the recorded
+parameters (4E, recompute.py); perturbation is recomputed from the variant trials.
 The holdout is read only after every in-sample gate passes. The result is one
 GateRecord appended to the governance gate ledger (``gates.py``).
 
@@ -29,7 +30,9 @@ read (fail safe), then revokes the grant when the block exits.
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import math
+import tempfile
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import date, timedelta
@@ -37,7 +40,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Final
 
-from pydantic import JsonValue
+from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 from kestrel_backtester.costs import CostModel, load_cost_model
 from kestrel_backtester.engine import BacktestConfig, BacktestResult
@@ -52,6 +55,7 @@ from kestrel_core.run_config import run_config_hash
 from kestrel_core.strategy_spec import StrategySpec
 from kestrel_lake.holdout import HoldoutGrant, issue_grant, load_policy
 from kestrel_lake.reader import calendar_source, load_actions, load_bars, read_sessions
+from kestrel_lake.split import merge_lakes, post_holdout_files, verify_holdout
 from kestrel_validation import gate_checks as gc
 from kestrel_validation import gates as gates_mod
 from kestrel_validation.gates import (
@@ -73,13 +77,18 @@ from kestrel_validation.gates import (
 from kestrel_validation.gates import _status_of as _status
 from kestrel_validation.harness import (
     ReplayMismatchError,
+    TrialOutcome,
     dsr_for,
     holdout_backtest,
     replay_trial,
+    run_trial,
     variant_returns,
 )
 from kestrel_validation.perturb import PerturbationRow, perturbations, summarize
+from kestrel_validation.recompute import Mismatch, Replayed, recompute
 from kestrel_validation.regimes import RegimeConfig, load_regimes
+from kestrel_validation.robustness import RobustnessReport, RobustnessSettings, run_robustness
+from kestrel_validation.stores import cloud, load_store_config
 from kestrel_validation.trials import (
     HoldoutReadBody,
     LedgerEntry,
@@ -109,6 +118,9 @@ LAKE_ROOT: Path = _REPO / "data" / "lake"
 # Clock for approval ages (tests replace it).
 CLOCK: Clock = SystemClock()
 COSTS_PATH: Path = _REPO / "config" / "backtest_costs.json"
+# Robustness settings besides the seed (4E: governance's, not the submitter's).
+# Empty = RobustnessSettings defaults (500 nulls, 2000 paths). Tests shrink them.
+ROBUSTNESS_DEFAULTS: dict[str, int] = {}
 
 
 class HoldoutReader:
@@ -182,9 +194,45 @@ def open_holdout(
     )
     grant = issue_grant(spec.spec_hash())
     try:
-        yield HoldoutReader(lake_root, grant)
+        # 4E: the read is recorded above BEFORE any holdout byte is fetched.
+        with _holdout_lake(lake_root) as root:
+            yield HoldoutReader(root, grant)
     finally:
         grant.revoke()
+
+
+class HoldoutFetchError(RuntimeError):
+    """The holdout could not be fetched or verified (the read is still spent)."""
+
+
+@contextmanager
+def _holdout_lake(research_root: Path) -> Iterator[Path]:
+    """The lake a holdout read runs on.
+
+    ``local`` backend (tests/offline): ``research_root`` itself (a synthetic lake
+    that still contains the holdout). ``gcs`` backend: the holdout tree is
+    downloaded AS the promotion service account (the only identity with read on
+    the holdout bucket) into a private temp dir, verified against its split
+    manifest (SHA-256 of every file, nothing unlisted), and merged with the
+    research lake there. The temp dir is deleted when the read ends."""
+    cfg = load_store_config()
+    if cfg.backend == "local":
+        yield research_root
+        return
+    start = load_policy().holdout_start
+    leaked = post_holdout_files(research_root, start)
+    if leaked:
+        # A merged lake would hold duplicate bars, and the research lake must not
+        # hold holdout data at all (4E split).
+        raise HoldoutFetchError(f"research lake holds holdout rows: {leaked[:3]}")
+    with tempfile.TemporaryDirectory(prefix="kestrel-holdout-") as tmp:
+        hold = Path(tmp) / "holdout"
+        hold.mkdir(mode=0o700)
+        cloud().download_tree(cfg, cfg.bucket("holdout"), "promotion", hold)
+        problems = verify_holdout(hold)  # every batch against its own manifest
+        if problems:
+            raise HoldoutFetchError(f"holdout fails its manifests: {problems[:3]}")
+        yield merge_lakes(research_root, hold, Path(tmp) / "full")
 
 
 # =====================================================================
@@ -213,6 +261,77 @@ class _Inputs:
             if s not in self._bars:
                 self._bars[s] = load_bars(LAKE_ROOT, s, self.first, self.last)
         return {s: self._bars[s] for s in symbols}
+
+
+# =====================================================================
+# Phase 4E: governance runs every backtest (owner). Research submits only a
+# spec + run config (TrialRequest) or asks for the robustness suite of a trial it
+# requested earlier; the governance drain calls these. Inputs (lake, costs,
+# calendar), seeds and stress levels are governance's, never the submitter's.
+# =====================================================================
+class TrialRequest(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    spec: dict[str, JsonValue]
+    first_session: date
+    last_session: date
+    starting_equity: Decimal = Field(gt=0)
+    risk: dict[str, JsonValue]
+    max_gross_leverage: Decimal = Field(default=Decimal(1), gt=0, le=4)
+
+
+def governance_seed(key: Sequence[str]) -> int:
+    """The null/bootstrap seed of a candidate trial key: derived, never chosen,
+    so there is nothing to shop for (4E)."""
+    blob = "kestrel-governance-seed:" + "|".join(key)
+    return int(hashlib.sha256(blob.encode()).hexdigest()[:8], 16)
+
+
+def run_requested_trial(*, actor: str, req: TrialRequest) -> TrialOutcome:
+    """One stress-1 trial of a submitted request on the governance lake and the
+    approved costs. Every request is a recorded trial (ok or error): research
+    cannot run unrecorded backtests through governance."""
+    spec = StrategySpec.model_validate(req.spec)
+    if req.first_session > req.last_session:
+        raise RegistryRefusedError("first_session is after last_session")
+    if req.last_session >= load_policy().holdout_start:
+        raise RegistryRefusedError("requested window reaches the sealed holdout")
+    missing = [s for s in spec.universe if not (LAKE_ROOT / "bars_1m" / f"symbol={s}").is_dir()]
+    if missing:  # the submitter's error, not the lake's: a decided refusal
+        raise RegistryRefusedError(f"symbols not in the research lake: {missing[:5]}")
+    config = BacktestConfig(starting_equity=req.starting_equity,
+                            risk=RiskBucketConfig.model_validate(req.risk),
+                            max_gross_leverage=req.max_gross_leverage)  # fmt: skip
+    return run_trial(
+        actor=actor, spec=spec,
+        bars_1m={s: load_bars(LAKE_ROOT, s, req.first_session, req.last_session)
+                 for s in spec.universe},
+        actions=load_actions(LAKE_ROOT, spec.universe),
+        calendar=MarketCalendar(calendar_source(LAKE_ROOT)),
+        costs=load_cost_model(COSTS_PATH), config=config, stress=1, git_sha=_evaluator_sha(),
+    )  # fmt: skip
+
+
+def run_requested_robustness(*, actor: str, trial_seq: int, trial_hash: str) -> RobustnessReport:
+    """The full robustness suite (cost stress 1x/2x/3x, block bootstrap, regimes,
+    random-entry nulls, perturbation variants) of a recorded candidate trial, on
+    governance inputs, with the governance seed and default settings."""
+    reg = governance_registry()
+    try:
+        _, body = _candidate(reg, trial_seq, trial_hash)
+    except GateRefusedError as exc:
+        raise RegistryRefusedError(str(exc)) from exc
+    spec = StrategySpec.model_validate(body.spec)
+    costs = load_cost_model(COSTS_PATH)
+    if costs.cost_hash() != body.cost_hash:
+        raise RegistryRefusedError("trial did not use the approved cost model")
+    inp = _Inputs(spec, body, costs)
+    return run_robustness(
+        actor=actor, spec=spec, bars_1m=inp.bars, actions=inp.actions, calendar=inp.calendar,
+        costs=costs, config=inp.config, git_sha=body.git_sha,
+        settings=RobustnessSettings(seed=governance_seed(body.key)).model_copy(
+            update=ROBUSTNESS_DEFAULTS),
+    )  # fmt: skip
 
 
 def _config_of(run: Mapping[str, JsonValue]) -> BacktestConfig:
@@ -417,8 +536,38 @@ def _in_sample(  # noqa: PLR0913 - keyword-only; one call site
         return [(ev.strategy_id, ev.sessions, ev.returns)
                 for _, ev in store.promoted() if ev.strategy_id != sid]  # fmt: skip
 
+    rep = Replayed(spec=spec, bars_1m=inp.bars, actions=inp.actions, calendar=inp.calendar,
+                   costs=inp.costs, config=inp.config, git_sha=body.git_sha, result=result,
+                   sessions=tuple(sessions), returns=tuple(returns))  # fmt: skip
+    cache: dict[str, RobustnessBody | None] = {}
+
+    def evidence(test: str) -> RobustnessBody | None:
+        """4E (owner): the gate judges the gate job's own recomputation from the
+        recorded seed and settings, never the recorded summary (recompute.py)."""
+        if test not in cache:
+            rec = _rob(reg, body, test)
+            cfg_r = regimes_cfg() if test == "regimes" else None
+            cache[test] = (
+                None
+                if rec is None
+                else recompute(
+                    test, rec, rep, regimes=cfg_r, expected_seed=governance_seed(body.key)
+                )
+            )
+        return cache[test]
+
+    def checked(name: str, test: str, gate: Callable[[], GateResult]) -> GateResult:
+        try:
+            evidence(test)
+        except Mismatch as exc:
+            return GateResult(name=name, status=FAIL, detail=str(exc)[:500])
+        except Exception as exc:  # noqa: BLE001 - recomputation failed: cannot evaluate
+            why = f"{test} recomputation failed: {type(exc).__name__}: {exc}"
+            return GateResult(name=name, status=CE, detail=why[:500])
+        return gc.guarded(name, gate)
+
     def null() -> RobustnessBody | None:
-        return _rob(reg, body, "null")
+        return evidence("null")
 
     gates = [
         verified,
@@ -431,15 +580,15 @@ def _in_sample(  # noqa: PLR0913 - keyword-only; one call site
         gc.guarded("independent_trades", lambda: gc.gate_independent_trades(
             _trade_keys(result, spec.bar_minutes), inp.config.risk.symbol_buckets,
             _symbol_day_returns(inp.bars), cfg)),
-        gc.guarded("monte_carlo_drawdown", lambda: gc.gate_monte_carlo(
-            _rob(reg, body, "bootstrap"), returns, cfg)),
+        checked("monte_carlo_drawdown", "bootstrap", lambda: gc.gate_monte_carlo(
+            evidence("bootstrap"), returns, cfg)),
         gc.guarded("years", lambda: gc.gate_years(sessions, returns, inp.calendar, cfg)),
-        gc.guarded("random_entry_nulls", lambda: gc.gate_nulls(
+        checked("random_entry_nulls", "null", lambda: gc.gate_nulls(
             null(), sr if sr is not None else math.nan, cfg)),
-        gc.guarded("null_drop_rate", lambda: gc.gate_null_drop_rate(null(), cfg)),
+        checked("null_drop_rate", "null", lambda: gc.gate_null_drop_rate(null(), cfg)),
         gc.guarded("perturbation", lambda: _perturbation_gate(reg, spec, body, cfg)),
-        gc.guarded("regimes", lambda: gc.gate_regimes(
-            _rob(reg, body, "regimes"), regimes_cfg(), cfg)),
+        checked("regimes", "regimes", lambda: gc.gate_regimes(
+            evidence("regimes"), regimes_cfg(), cfg)),
         gc.guarded("correlation", lambda: gc.gate_correlation(
             sessions, returns, promoted(), cfg)),
     ]  # fmt: skip

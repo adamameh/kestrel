@@ -269,3 +269,59 @@ never apply a plan that replaces Firestore). Fix, owner only:
    `gcloud firestore databases describe --database='(default)' --project=kestrel-agent-518402`
 2. `terraform untaint google_firestore_database.default`
 3. `terraform plan` must show no changes before you do anything else.
+
+## Phase 4E: move the holdout behind IAM (owner runs every step, in order)
+P=kestrel-agent-518402. Research identities get NO lake read until step 7.
+0. infra/terraform.tfvars: add `owner_member = "user:<your email>"` (optionally
+   `alert_notification_channels = ["projects/$P/notificationChannels/<id>"]`). Then
+   `cd infra && terraform plan -out=tfplan` (review), `terraform apply tfplan`.
+1. `uv run python scripts/split_holdout.py` (local; writes data/lake_split/research
+   and data/lake_split/holdout/batch-0001).
+2. `gcloud storage rsync --recursive --no-clobber data/lake_split/holdout/batch-0001 gs://$P-kestrel-holdout/batch-0001`
+3. `uv run python scripts/verify_upload.py --tree data/lake_split/holdout/batch-0001 --bucket $P-kestrel-holdout --prefix batch-0001/ --other-prefixes-ok` -> VERIFIED.
+4. `gcloud storage rsync --recursive --delete-unmatched-destination-objects data/lake_split/research gs://$P-kestrel-research-lake/lake`
+   (the one sync that deletes: it removes the holdout objects from the research bucket).
+5. `uv run python scripts/verify_upload.py --tree data/lake_split/research --bucket $P-kestrel-research-lake --prefix lake/ --noncurrent`
+   It lists the WHOLE bucket. Run each printed `gcloud storage rm ...#<generation>`;
+   remove any reported object outside lake/; repeat until VERIFIED.
+6. Only after 3 and 5 say VERIFIED, replace the local lake:
+   `mv data/lake data/lake_full_TO_DELETE && mv data/lake_split/research data/lake`
+   `uv run python scripts/split_holdout.py --check data/lake` (must report 0 files)
+   `rm -rf data/lake_full_TO_DELETE data/lake_split`
+7. tfvars: `grant_research_lake_read = true`, `wall_test = true`; plan + apply.
+8. Grant kst-promotion just in time (below), then
+   `uv run python scripts/prove_governance_wall.py --expect-lake-read --with-promotion` -> every line PASS.
+   Revoke the promotion grant (below).
+9. tfvars: `wall_test = false`; plan + apply (removes research/orchestrator TokenCreator).
+
+### kst-promotion: just-in-time impersonation (no standing grant)
+Only for a holdout read (gate job `evaluate`) or the wall test. Grant, run, revoke:
+    gcloud iam service-accounts add-iam-policy-binding kst-promotion@$P.iam.gserviceaccount.com \
+      --member="user:<your email>" --role=roles/iam.serviceAccountTokenCreator
+    # ... run the governance job / wall test ...
+    gcloud iam service-accounts remove-iam-policy-binding kst-promotion@$P.iam.gserviceaccount.com \
+      --member="user:<your email>" --role=roles/iam.serviceAccountTokenCreator
+Check nothing is left: `gcloud iam service-accounts get-iam-policy kst-promotion@$P.iam.gserviceaccount.com`
+(empty bindings). IAM changes can take a few minutes to apply either way.
+Terraform does not manage this binding (a manual member on that SA is not reverted by apply).
+
+### Governance job (the one entry point; refuses unless it runs as kst-governance)
+    uv run python scripts/governance_job.py drain            # decide research submissions
+    uv run python scripts/governance_job.py evaluate --seq N --hash H   # gates (JIT promotion grant)
+drain exit 1 = stopped on an undecided message (left queued; fix the cause, rerun).
+"deferred" messages (dependency not recorded yet) come back after a 60-600 s back-off;
+after 20 deliveries they go to kestrel-trial-submissions-dead (alert fires). Inspect:
+    gcloud pubsub subscriptions pull kestrel-trial-submissions-dead-hold --limit=10
+(without --auto-ack: read only). Republishing a dead letter is a manual owner decision.
+The governance audit chain is under governance/ in the audit-log bucket; checkpoint it with
+`uv run python scripts/audit_checkpoint.py --prefix governance/`.
+
+### New holdout data (later downloads)
+Never overwrite holdout objects (the retention policy refuses anyway). Rows dated
+after the last batch become a NEW batch: `batch-000N/` with its own split_manifest.json,
+uploaded with `--no-clobber` and verified with `verify_upload.py --prefix batch-000N/
+--other-prefixes-ok`. The promotion merge refuses duplicate bars or session days across
+batches. A tool to build batch N from fresh ingest is not written yet (follow-up).
+
+If a ledger append crashes between object create and checkpoint write, every later
+append fails closed: verify the chain, then the owner rewrites ledgers/<name>-head.json.

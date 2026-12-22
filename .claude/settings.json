@@ -15,7 +15,24 @@
       "Bash(gcloud secrets versions add:*)",
       "Bash(gcloud run deploy:*)",
       "Bash(gcloud projects add-iam-policy-binding:*)",
-      "Bash(gcloud scheduler:*)"
+      "Bash(gcloud scheduler:*)",
+      "Read(./data/lake_split/holdout/**)",
+      "Read(./data/lake_full_TO_DELETE/**)",
+      "Read(./data/lake/bars_1m/**/year=2025/**)",
+      "Read(./data/lake/bars_1m/**/year=2026/**)",
+      "Read(./data/lake/corporate_actions/**)",
+      "Read(./data/lake/reports/**)",
+      "Read(./data/lake/manifest.json)",
+      "Read(**/holdout.parquet)",
+      "Read(**/sessions_holdout.parquet)",
+      "Read(**/actions_holdout.parquet)",
+      "Read(**/kestrel-holdout-*/**)",
+      "Edit(./data/lake_split/holdout/**)",
+      "Edit(./data/lake/**)",
+      "Bash(gcloud storage cat gs://kestrel-agent-518402-kestrel-holdout:*)",
+      "Bash(gcloud storage cp gs://kestrel-agent-518402-kestrel-holdout:*)",
+      "Bash(gcloud storage rsync gs://kestrel-agent-518402-kestrel-holdout:*)",
+      "Bash(duckdb:*)"
     ]
   },
   "hooks": {

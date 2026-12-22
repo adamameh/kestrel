@@ -76,7 +76,16 @@ def test_only_promotion_issues_holdout_grants_or_records_holdout_reads() -> None
         if p == PROMOTION:
             continue
         assert "issue_grant" not in used, _rel(p)
-        assert "kestrel_validation.promotion" not in imports, _rel(p)
+        if p == VALIDATION / "submissions.py":
+            # Phase 4E guard revision (owner: governance runs every backtest): the
+            # drain may import exactly the request runners, nothing holdout-side.
+            got = {i for i in imports if i.startswith("kestrel_validation.promotion.")}
+            assert got == {
+                "kestrel_validation.promotion." + n
+                for n in ("TrialRequest", "run_requested_trial", "run_requested_robustness")
+            }
+        else:
+            assert "kestrel_validation.promotion" not in imports, _rel(p)
         assert "open_holdout" not in used, _rel(p)
         if p != TRIALS:
             assert "record_holdout_read" not in used, _rel(p)
@@ -207,12 +216,18 @@ def test_only_governance_writes_gate_records() -> None:
                    "GATES_PATH", "_governance_gate_store", "_status_of"}  # fmt: skip
     writers = {"evaluate_candidate", "enable_paper_auto", "revoke_gate", "LAKE_ROOT",
                "COSTS_PATH"}  # fmt: skip
+    # Phase 4E guard revision (owner): the one governance entry point, which
+    # refuses unless it runs as kst-governance, may call evaluate_candidate.
+    job = ROOT / "scripts" / "governance_job.py"
     for p in [*_files(), *sorted((ROOT / "scripts").rglob("*.py"))]:
         _, _, used = _names(p)
         if p in (GATES, PROMOTION):
             continue
         assert not store_names & used, f"{_rel(p)} may not build or locate the gate store"
-        assert not writers & used, f"{_rel(p)} may not request gate writes directly"
+        allowed = {"evaluate_candidate"} if p == job else set()
+        assert not (writers - allowed) & used, f"{_rel(p)} may not request gate writes directly"
+        if p == job:
+            assert "_as_governance" in used, "the governance job must check its identity"
         text = p.read_text()
         assert "GateStore(" not in text, _rel(p)
     _, names, used = _names(PROMOTION)
@@ -239,8 +254,10 @@ def test_gate_thresholds_are_read_only_from_governance_config() -> None:
 def test_only_the_robustness_path_writes_evidence_or_claims_a_parent() -> None:
     """Reviewer (4D): the gates judge robustness records and perturbation clusters,
     so only the harness/robustness code may write them (rule 12). promotion.py and
-    trials.py read ``perturbation_of``; nothing else may name it."""
-    writers = {VALIDATION / "robustness.py", HARNESS, TRIALS}
+    trials.py read ``perturbation_of``; nothing else may name it. Phase 4E: the
+    governance drain (submissions.py) appends submitted robustness records through
+    the same registry checks; the gate job recomputes them anyway (recompute.py)."""
+    writers = {VALIDATION / "robustness.py", HARNESS, TRIALS, VALIDATION / "submissions.py"}
     scripts = sorted((ROOT / "scripts").rglob("*.py"))
     assert scripts
     for p in [*_files(), *scripts]:

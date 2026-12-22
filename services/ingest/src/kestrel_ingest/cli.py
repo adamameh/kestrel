@@ -46,6 +46,8 @@ from kestrel_ingest.downloader import (
 )
 from kestrel_ingest.lake import DEFAULT_ROOT, Manifest
 from kestrel_ingest.quality import write_reports
+from kestrel_lake.holdout import load_policy
+from kestrel_lake.split import post_holdout_files
 
 __all__ = ["main"]
 
@@ -223,6 +225,17 @@ def cmd_report(args: argparse.Namespace) -> int:
 
 
 def cmd_sync_command(args: argparse.Namespace) -> int:
+    # 4E: the research bucket must never receive holdout data again. Refuse a
+    # root holding any row on/after holdout_start (split it first: RUNBOOK).
+    start = load_policy().holdout_start
+    leaked = post_holdout_files(args.root, start)
+    # Full-range metadata describes the holdout period too (review): never synced.
+    leaked += [p for p in ("manifest.json", "reports") if (args.root / p).exists()]
+    if leaked:
+        _out(f"REFUSED: {args.root} holds data on/after the holdout start {start} "
+             f"({len(leaked)} files, e.g. {leaked[0]}). "
+             "Split it first (RUNBOOK, Phase 4E).")  # fmt: skip
+        return 2
     bucket = f"gs://{args.project}{BUCKET_SUFFIX}/lake"
     src = str(args.root.resolve())
     # No --delete-unmatched-destination-objects: the sync never removes objects.

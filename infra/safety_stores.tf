@@ -28,11 +28,14 @@ locals {
   # Bucket-level grants. objectCreator cannot delete or overwrite; together with
   # if_generation_match=0 an entry can only ever be created once.
   audit_bucket_access = {
-    "orchestrator-creator" = { bucket = "log", sa = "orchestrator", role = "roles/storage.objectCreator" }
-    "orchestrator-viewer"  = { bucket = "log", sa = "orchestrator", role = "roles/storage.objectViewer" }
-    "governance-viewer"    = { bucket = "log", sa = "governance", role = "roles/storage.objectViewer" }
-    "governance-head-user" = { bucket = "head", sa = "governance", role = "roles/storage.objectUser" }
-    "orchestrator-head-ro" = { bucket = "head", sa = "orchestrator", role = "roles/storage.objectViewer" }
+    # prefix: creators are confined by an IAM Condition to their own chain (4E):
+    # the orchestrator writes entries/, governance writes governance/.
+    "orchestrator-creator" = { bucket = "log", sa = "orchestrator", role = "roles/storage.objectCreator", prefix = "entries/" }
+    "orchestrator-viewer"  = { bucket = "log", sa = "orchestrator", role = "roles/storage.objectViewer", prefix = "" }
+    "governance-viewer"    = { bucket = "log", sa = "governance", role = "roles/storage.objectViewer", prefix = "" }
+    "governance-creator"   = { bucket = "log", sa = "governance", role = "roles/storage.objectCreator", prefix = "governance/" }
+    "governance-head-user" = { bucket = "head", sa = "governance", role = "roles/storage.objectUser", prefix = "" }
+    "orchestrator-head-ro" = { bucket = "head", sa = "orchestrator", role = "roles/storage.objectViewer", prefix = "" }
   }
 }
 
@@ -128,4 +131,13 @@ resource "google_storage_bucket_iam_member" "audit" {
   bucket = each.value.bucket == "log" ? google_storage_bucket.audit_log.name : google_storage_bucket.audit_head.name
   role   = each.value.role
   member = "serviceAccount:${google_service_account.sa[each.value.sa].email}"
+
+  dynamic "condition" {
+    for_each = each.value.prefix == "" ? [] : [each.value.prefix]
+    content {
+      title       = "only-${trimsuffix(condition.value, "/")}-prefix"
+      description = "Create only under ${condition.value} in the audit log"
+      expression  = "resource.name.startsWith(\"projects/_/buckets/${google_storage_bucket.audit_log.name}/objects/${condition.value}\")"
+    }
+  }
 }

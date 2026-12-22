@@ -95,7 +95,6 @@ FORBIDDEN_PREFIXES = (
     "google_cloud_run",
     "google_cloudrun",
     "google_cloud_scheduler",
-    "google_pubsub",
     "google_bigquery",
     "google_secret_manager_secret_version",
     "google_service_account_key",
@@ -124,6 +123,15 @@ ALLOWED_IAM = {
     ("google_secret_manager_secret_iam_member", "reader"),
     ("google_project_iam_member", "firestore_db"),
     ("google_storage_bucket_iam_member", "audit"),
+    # Phase 4E (infra/governance.tf)
+    ("google_storage_bucket_iam_member", "governance"),
+    ("google_storage_bucket_iam_member", "research_lake_reader"),
+    ("google_pubsub_topic_iam_member", "submit"),
+    ("google_pubsub_subscription_iam_member", "drain"),
+    ("google_service_account_iam_member", "owner_impersonation"),
+    ("google_pubsub_topic_iam_member", "dead_letter_forward"),
+    ("google_pubsub_subscription_iam_member", "dead_letter_ack"),
+    ("google_project_iam_audit_config", "storage_data_access"),
 }
 
 SA_MEMBER = "serviceAccount:${google_service_account.sa[each.value.sa].email}"
@@ -157,6 +165,66 @@ EXPECTED_IAM_BODIES: dict[tuple[str, str], Body] = {
         ": google_storage_bucket.audit_head.name}",
         "role": "${each.value.role}",
         "member": SA_MEMBER,
+        "dynamic": [
+            {
+                "condition": {
+                    "for_each": '${each.value.prefix == "" ? [] : [each.value.prefix]}',
+                    "content": [
+                        {
+                            "title": 'only-${trimsuffix(condition.value, "/")}-prefix',
+                            "description": "Create only under ${condition.value} in the audit log",
+                            "expression": 'resource.name.startsWith(\\"projects/_/buckets/'
+                            '${google_storage_bucket.audit_log.name}/objects/${condition.value}\\")',
+                        }
+                    ],
+                }
+            }
+        ],
+    },
+    ("google_storage_bucket_iam_member", "governance"): {
+        "for_each": "${local.governance_bucket_access}",
+        "bucket": '${each.value.bucket == "ledger" ? google_storage_bucket.governance_ledger.name '
+        ": google_storage_bucket.holdout.name}",
+        "role": "${each.value.role}",
+        "member": SA_MEMBER,
+    },
+    ("google_storage_bucket_iam_member", "research_lake_reader"): {
+        "for_each": "${local.research_lake_readers}",
+        "bucket": "${google_storage_bucket.research_lake.name}",
+        "role": "roles/storage.objectViewer",
+        "member": "serviceAccount:${google_service_account.sa[each.value].email}",
+    },
+    ("google_pubsub_topic_iam_member", "submit"): {
+        "for_each": "${local.research_identities}",
+        "topic": "${google_pubsub_topic.submissions.name}",
+        "role": "roles/pubsub.publisher",
+        "member": "serviceAccount:${google_service_account.sa[each.value].email}",
+    },
+    ("google_pubsub_subscription_iam_member", "drain"): {
+        "subscription": "${google_pubsub_subscription.submissions_governance.name}",
+        "role": "roles/pubsub.subscriber",
+        "member": 'serviceAccount:${google_service_account.sa["governance"].email}',
+    },
+    ("google_service_account_iam_member", "owner_impersonation"): {
+        "for_each": "${local.impersonation_targets}",
+        "service_account_id": "${google_service_account.sa[each.value].name}",
+        "role": "roles/iam.serviceAccountTokenCreator",
+        "member": "${var.owner_member}",
+    },
+    ("google_pubsub_topic_iam_member", "dead_letter_forward"): {
+        "topic": "${google_pubsub_topic.submissions_dead.name}",
+        "role": "roles/pubsub.publisher",
+        "member": "${local.pubsub_service_agent}",
+    },
+    ("google_pubsub_subscription_iam_member", "dead_letter_ack"): {
+        "subscription": "${google_pubsub_subscription.submissions_governance.name}",
+        "role": "roles/pubsub.subscriber",
+        "member": "${local.pubsub_service_agent}",
+    },
+    ("google_project_iam_audit_config", "storage_data_access"): {
+        "project": "${var.project_id}",
+        "service": "storage.googleapis.com",
+        "audit_log_config": [{"log_type": "DATA_READ"}, {"log_type": "DATA_WRITE"}],
     },
 }
 
@@ -223,26 +291,37 @@ EXPECTED_AUDIT_ACCESS = {
         "bucket": "log",
         "sa": "orchestrator",
         "role": "roles/storage.objectCreator",
+        "prefix": "entries/",
     },
     "orchestrator-viewer": {
         "bucket": "log",
         "sa": "orchestrator",
         "role": "roles/storage.objectViewer",
+        "prefix": "",
     },
     "governance-viewer": {
         "bucket": "log",
         "sa": "governance",
         "role": "roles/storage.objectViewer",
+        "prefix": "",
+    },
+    "governance-creator": {  # 4E: governance ledger appends are mirrored to the audit log
+        "bucket": "log",
+        "sa": "governance",
+        "role": "roles/storage.objectCreator",
+        "prefix": "governance/",
     },
     "governance-head-user": {
         "bucket": "head",
         "sa": "governance",
         "role": "roles/storage.objectUser",
+        "prefix": "",
     },
     "orchestrator-head-ro": {
         "bucket": "head",
         "sa": "orchestrator",
         "role": "roles/storage.objectViewer",
+        "prefix": "",
     },
 }
 
@@ -304,7 +383,7 @@ def test_project_iam_needs_a_condition_on_every_member() -> None:
 
 # ------------------------------------------------------------------ protection
 
-BUCKETS = ("research_lake", "audit_log", "audit_head")
+BUCKETS = ("research_lake", "audit_log", "audit_head", "governance_ledger", "holdout")
 
 
 @pytest.mark.parametrize("name", BUCKETS)
@@ -359,6 +438,7 @@ EXPECTED_APIS = [
     "monitoring.googleapis.com",
     "logging.googleapis.com",
     "policytroubleshooter.googleapis.com",
+    "pubsub.googleapis.com",
 ]
 
 
@@ -382,3 +462,157 @@ def test_research_lake_deletes_only_noncurrent_versions_after_30_days() -> None:
         }
     ]
     assert b["versioning"] == [{"enabled": True}]
+
+
+# ------------------------------------------------------------------ Phase 4E: governance wall
+
+EXPECTED_GOVERNANCE_ACCESS = {
+    "governance-ledger-creator": {
+        "bucket": "ledger", "sa": "governance", "role": "roles/storage.objectCreator",
+    },
+    "governance-ledger-viewer": {
+        "bucket": "ledger", "sa": "governance", "role": "roles/storage.objectViewer",
+    },
+    "promotion-holdout-viewer": {
+        "bucket": "holdout", "sa": "promotion", "role": "roles/storage.objectViewer",
+    },
+}  # fmt: skip
+RESEARCH = {"team-research", "svc-research"}
+
+
+def test_governance_bucket_grants_are_exactly_the_expected_ones() -> None:
+    assert local("governance_bucket_access") == EXPECTED_GOVERNANCE_ACCESS
+
+
+def test_only_governance_writes_the_ledger_and_only_promotion_reads_the_holdout() -> None:
+    g = local("governance_bucket_access").values()
+    assert {x["sa"] for x in g if x["bucket"] == "ledger"} == {"governance"}
+    assert {x["role"] for x in g if x["bucket"] == "ledger"} == {
+        "roles/storage.objectCreator",
+        "roles/storage.objectViewer",
+    }  # no overwrite/delete
+    assert [x for x in g if x["bucket"] == "holdout"] == [
+        {"bucket": "holdout", "sa": "promotion", "role": "roles/storage.objectViewer"}
+    ]
+
+
+def test_promotion_has_no_other_grant_anywhere() -> None:
+    assert "promotion" not in {v["sa"] for v in local("audit_bucket_access").values()}
+    assert "promotion" not in {v["sa"] for v in local("firestore_access").values()}
+    assert "promotion" not in set(local("secrets").values())
+    assert "promotion" not in local("research_identities")
+
+
+def test_research_identities_hold_no_governance_audit_or_holdout_grant() -> None:
+    for grants in ("governance_bucket_access", "audit_bucket_access", "firestore_access"):
+        assert not RESEARCH & {v["sa"] for v in local(grants).values()}, grants
+    assert not RESEARCH & set(local("secrets").values())
+    assert local("research_identities") == '${toset(["team-research", "svc-research"])}'
+
+
+def test_research_lake_read_is_off_until_the_owner_flips_it() -> None:
+    assert local("research_lake_readers") == (
+        "${var.grant_research_lake_read ? local.research_identities : toset([])}"
+    )
+    assert body_var("grant_research_lake_read")["default"] is False
+
+
+def test_impersonation_only_for_the_owner_and_research_only_during_the_wall_test() -> None:
+    assert local("impersonation_targets") == (
+        '${var.owner_member == "" ? toset([]) : (var.wall_test ? '
+        'setunion(toset(["governance", "orchestrator"]), '
+        "local.research_identities) : "
+        'toset(["governance"]))}'
+    )  # no standing token creator on kst-promotion: just in time (RUNBOOK)
+    assert body_var("wall_test")["default"] is False
+    assert body_var("owner_member")["default"] == ""
+    # a human only: the validation refuses service accounts and groups
+    assert "^user:" in str(body_var("owner_member")["validation"])
+
+
+def test_pubsub_is_the_submissions_topic_and_its_dead_letter_only() -> None:
+    ps = {k for k in resources() if k[0].startswith("google_pubsub") and "_iam_" not in k[0]}
+    assert ps == {("google_pubsub_topic", "submissions"),
+                  ("google_pubsub_subscription", "submissions_governance"),
+                  ("google_pubsub_topic", "submissions_dead"),
+                  ("google_pubsub_subscription", "submissions_dead_hold")}  # fmt: skip
+    for name in ("submissions_governance", "submissions_dead_hold"):
+        sub = body("google_pubsub_subscription", name)
+        for forbidden in ("push_config", "bigquery_config", "cloud_storage_config"):
+            assert forbidden not in sub
+    sub = body("google_pubsub_subscription", "submissions_governance")
+    assert sub["topic"] == "${google_pubsub_topic.submissions.id}"
+    assert sub["dead_letter_policy"] == [{
+        "dead_letter_topic": "${google_pubsub_topic.submissions_dead.id}",
+        "max_delivery_attempts": "${local.submissions_max_delivery_attempts}",
+    }]  # fmt: skip
+    assert sub["retry_policy"] == [{"minimum_backoff": "60s", "maximum_backoff": "600s"}]
+    assert "dead_letter_policy" not in body("google_pubsub_subscription", "submissions_dead_hold")
+    assert local("pubsub_service_agent") == (
+        "serviceAccount:service-${data.google_project.this.number}"
+        "@gcp-sa-pubsub.iam.gserviceaccount.com"
+    )
+
+
+def test_governance_alerts_watch_dead_letters_and_a_stalled_drain() -> None:
+    dead = body("google_monitoring_alert_policy", "submissions_dead_letter")
+    behind = body("google_monitoring_alert_policy", "submissions_drain_behind")
+    assert "submissions_dead_hold.name" in str(dead["conditions"])
+    assert "num_undelivered_messages" in str(dead["conditions"])
+    assert "submissions_governance.name" in str(behind["conditions"])
+    assert "oldest_unacked_message_age" in str(behind["conditions"])
+    for b in (dead, behind):
+        assert b["notification_channels"] == "${var.alert_notification_channels}"
+
+
+def test_audit_log_creators_are_confined_to_their_own_prefix() -> None:
+    creators = {k: v for k, v in local("audit_bucket_access").items()
+                if v["role"] == "roles/storage.objectCreator"}  # fmt: skip
+    assert {v["sa"]: v["prefix"] for v in creators.values()} == {
+        "orchestrator": "entries/", "governance": "governance/"}  # fmt: skip
+
+
+def test_governance_buckets_retain_365_days_unlocked_with_soft_delete() -> None:
+    assert local("governance_retention_seconds") == "${365 * 24 * 60 * 60}"
+    assert local("governance_soft_delete_seconds") == "${30 * 24 * 60 * 60}"
+    for name in ("governance_ledger", "holdout"):
+        b = body("google_storage_bucket", name)
+        assert b["retention_policy"] == [
+            {"retention_period": "${local.governance_retention_seconds}", "is_locked": False}
+        ]  # lock decision is before Phase 11
+        assert b["soft_delete_policy"] == [
+            {"retention_duration_seconds": "${local.governance_soft_delete_seconds}"}
+        ]
+        assert b["versioning"] == [{"enabled": False}]
+        assert "lifecycle_rule" not in b
+
+
+def test_bucket_names_match_the_governance_store_config() -> None:
+    import json  # noqa: PLC0415
+
+    cfg = json.loads((INFRA.parent / "config" / "governance" / "stores.json").read_text())
+    p = cfg["project"]
+    assert body("google_storage_bucket", "governance_ledger")["name"] == (
+        "${var.project_id}-kestrel-governance-ledger"
+    )
+    assert cfg["ledger_bucket"] == f"{p}-kestrel-governance-ledger"
+    assert body("google_storage_bucket", "holdout")["name"] == "${var.project_id}-kestrel-holdout"
+    assert cfg["holdout_bucket"] == f"{p}-kestrel-holdout"
+    assert body("google_pubsub_topic", "submissions")["name"] == cfg["submissions_topic"]
+    assert (
+        body("google_pubsub_subscription", "submissions_governance")["name"]
+        == (cfg["submissions_subscription"])
+    )
+    assert cfg["governance_sa"].startswith("kst-governance@")
+    assert cfg["promotion_sa"].startswith("kst-promotion@")
+
+
+def body_var(name: str) -> Body:
+    for path in sorted(INFRA.glob("*.tf")):
+        with path.open() as f:
+            doc = hcl2.load(f)
+        for block in doc.get("variable", []):
+            for k, v in block.items():
+                if unq(k) == name:
+                    return norm(v)  # type: ignore[no-any-return]
+    raise AssertionError(f"variable {name} not found")

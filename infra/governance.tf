@@ -1,0 +1,298 @@
+# Phase 4E: separation of duties by IAM (rule 12). Plan only; the owner runs apply.
+#
+#   governance-ledger bucket: trial registry, gate ledger, submission markers.
+#       Create-only objects (objectCreator: no overwrite, no delete) written ONLY
+#       by kst-governance. Retention 365 days, NOT locked (lock decision before
+#       Phase 11). Head checkpoints live in the audit-head bucket (governance
+#       objectUser there already) and every append is mirrored to the audit log.
+#   holdout bucket: the sealed holdout Parquet (on/after holdout_start). Read ONLY
+#       by kst-promotion. No service account can write it; the owner uploads once.
+#   research lake: research identities get objectViewer, and only after the owner
+#       has removed every holdout object and noncurrent version from it
+#       (var.grant_research_lake_read, default false; RUNBOOK order).
+#   submissions topic: the ONE thing research can write. Research SAs publish;
+#       kst-governance pulls from its subscription and decides (drain job).
+#   impersonation: the owner (var.owner_member) may mint tokens for kst-governance
+#       (local governance runs, Q4). NO standing grant on kst-promotion (owner,
+#       4E): the holdout reader is granted just in time with gcloud and revoked
+#       right after (RUNBOOK). Research SAs and the orchestrator only while
+#       var.wall_test is true; then set it back to false and apply again.
+#   dead letters: a submission that is still not decidable after
+#       max_delivery_attempts goes to a dead-letter topic held for 31 days, and an
+#       alert fires. A second alert fires when the drain falls a day behind.
+#   data access logs: DATA_READ/DATA_WRITE audit logs for Cloud Storage (project
+#       wide: audit configs cannot target one bucket), so every holdout and
+#       ledger object read is logged with the caller.
+
+locals {
+  governance_retention_seconds   = 365 * 24 * 60 * 60 # 365 days, NOT locked (before Phase 11)
+  governance_soft_delete_seconds = 30 * 24 * 60 * 60  # 30 days
+
+  governance_bucket_access = {
+    "governance-ledger-creator" = { bucket = "ledger", sa = "governance", role = "roles/storage.objectCreator" }
+    "governance-ledger-viewer"  = { bucket = "ledger", sa = "governance", role = "roles/storage.objectViewer" }
+    "promotion-holdout-viewer"  = { bucket = "holdout", sa = "promotion", role = "roles/storage.objectViewer" }
+  }
+
+  research_identities = toset(["team-research", "svc-research"])
+
+  submissions_max_delivery_attempts = 20
+  pubsub_service_agent              = "serviceAccount:service-${data.google_project.this.number}@gcp-sa-pubsub.iam.gserviceaccount.com"
+
+  research_lake_readers = var.grant_research_lake_read ? local.research_identities : toset([])
+
+  # orchestrator: the open Phase 3C check (Firestore IAM Condition proven by a
+  # real request) runs in the same impersonation test.
+  impersonation_targets = var.owner_member == "" ? toset([]) : (
+    var.wall_test
+    ? setunion(toset(["governance", "orchestrator"]), local.research_identities)
+    : toset(["governance"])
+  )
+}
+
+resource "google_storage_bucket" "governance_ledger" {
+  name     = "${var.project_id}-kestrel-governance-ledger"
+  location = upper(var.region)
+
+  uniform_bucket_level_access = true
+  public_access_prevention    = "enforced"
+  force_destroy               = false
+
+  # Entries are create-only; there is nothing to version.
+  versioning {
+    enabled = false
+  }
+
+  retention_policy {
+    retention_period = local.governance_retention_seconds
+    is_locked        = false
+  }
+
+  soft_delete_policy {
+    retention_duration_seconds = local.governance_soft_delete_seconds
+  }
+
+  lifecycle {
+    prevent_destroy = true
+  }
+
+  labels = {
+    app = "kestrel"
+  }
+
+  depends_on = [google_project_service.apis]
+}
+
+resource "google_storage_bucket" "holdout" {
+  name     = "${var.project_id}-kestrel-holdout"
+  location = upper(var.region)
+
+  uniform_bucket_level_access = true
+  public_access_prevention    = "enforced"
+  force_destroy               = false
+
+  # Written once by the owner; the retention policy blocks overwrite and delete.
+  versioning {
+    enabled = false
+  }
+
+  retention_policy {
+    retention_period = local.governance_retention_seconds
+    is_locked        = false
+  }
+
+  soft_delete_policy {
+    retention_duration_seconds = local.governance_soft_delete_seconds
+  }
+
+  lifecycle {
+    prevent_destroy = true
+  }
+
+  labels = {
+    app = "kestrel"
+  }
+
+  depends_on = [google_project_service.apis]
+}
+
+resource "google_storage_bucket_iam_member" "governance" {
+  for_each = local.governance_bucket_access
+
+  bucket = each.value.bucket == "ledger" ? google_storage_bucket.governance_ledger.name : google_storage_bucket.holdout.name
+  role   = each.value.role
+  member = "serviceAccount:${google_service_account.sa[each.value.sa].email}"
+}
+
+resource "google_storage_bucket_iam_member" "research_lake_reader" {
+  for_each = local.research_lake_readers
+
+  bucket = google_storage_bucket.research_lake.name
+  role   = "roles/storage.objectViewer"
+  member = "serviceAccount:${google_service_account.sa[each.value].email}"
+}
+
+resource "google_pubsub_topic" "submissions" {
+  name                       = "kestrel-trial-submissions"
+  message_retention_duration = "604800s" # 7 days
+
+  labels = {
+    app = "kestrel"
+  }
+
+  depends_on = [google_project_service.apis]
+}
+
+# Pull only (no push endpoint). Undecided messages are redelivered.
+resource "google_pubsub_subscription" "submissions_governance" {
+  name                       = "kestrel-trial-submissions-governance"
+  topic                      = google_pubsub_topic.submissions.id
+  ack_deadline_seconds       = 60
+  message_retention_duration = "604800s"
+  retain_acked_messages      = false
+
+  expiration_policy {
+    ttl = "" # never expires
+  }
+
+  # A nacked (not-yet-decidable) message comes back after a back-off...
+  retry_policy {
+    minimum_backoff = "60s"
+    maximum_backoff = "600s"
+  }
+
+  # ...and after max attempts it is dead-lettered (held, alerted), never dropped.
+  dead_letter_policy {
+    dead_letter_topic     = google_pubsub_topic.submissions_dead.id
+    max_delivery_attempts = local.submissions_max_delivery_attempts
+  }
+
+  labels = {
+    app = "kestrel"
+  }
+}
+
+data "google_project" "this" {
+  project_id = var.project_id
+}
+
+resource "google_pubsub_topic" "submissions_dead" {
+  name                       = "kestrel-trial-submissions-dead"
+  message_retention_duration = "2678400s" # 31 days
+
+  labels = {
+    app = "kestrel"
+  }
+
+  depends_on = [google_project_service.apis]
+}
+
+# Holds dead letters for inspection (a topic alone keeps nothing to pull).
+resource "google_pubsub_subscription" "submissions_dead_hold" {
+  name                       = "kestrel-trial-submissions-dead-hold"
+  topic                      = google_pubsub_topic.submissions_dead.id
+  ack_deadline_seconds       = 60
+  message_retention_duration = "604800s"
+  retain_acked_messages      = false
+
+  expiration_policy {
+    ttl = ""
+  }
+
+  labels = {
+    app = "kestrel"
+  }
+}
+
+# The Pub/Sub service agent forwards dead letters: publish on the dead topic,
+# acknowledge on the source subscription. Nothing else.
+resource "google_pubsub_topic_iam_member" "dead_letter_forward" {
+  topic  = google_pubsub_topic.submissions_dead.name
+  role   = "roles/pubsub.publisher"
+  member = local.pubsub_service_agent
+}
+
+resource "google_pubsub_subscription_iam_member" "dead_letter_ack" {
+  subscription = google_pubsub_subscription.submissions_governance.name
+  role         = "roles/pubsub.subscriber"
+  member       = local.pubsub_service_agent
+}
+
+resource "google_monitoring_alert_policy" "submissions_dead_letter" {
+  display_name = "Kestrel: research submission dead-lettered"
+  combiner     = "OR"
+
+  conditions {
+    display_name = "dead-letter hold has messages"
+    condition_threshold {
+      filter          = "resource.type = \"pubsub_subscription\" AND resource.labels.subscription_id = \"${google_pubsub_subscription.submissions_dead_hold.name}\" AND metric.type = \"pubsub.googleapis.com/subscription/num_undelivered_messages\""
+      comparison      = "COMPARISON_GT"
+      threshold_value = 0
+      duration        = "0s"
+      aggregations {
+        alignment_period   = "300s"
+        per_series_aligner = "ALIGN_MAX"
+      }
+    }
+  }
+
+  notification_channels = var.alert_notification_channels
+  depends_on            = [google_project_service.apis]
+}
+
+resource "google_monitoring_alert_policy" "submissions_drain_behind" {
+  display_name = "Kestrel: governance drain a day behind"
+  combiner     = "OR"
+
+  conditions {
+    display_name = "oldest unacked submission older than 1 day"
+    condition_threshold {
+      filter          = "resource.type = \"pubsub_subscription\" AND resource.labels.subscription_id = \"${google_pubsub_subscription.submissions_governance.name}\" AND metric.type = \"pubsub.googleapis.com/subscription/oldest_unacked_message_age\""
+      comparison      = "COMPARISON_GT"
+      threshold_value = 86400
+      duration        = "0s"
+      aggregations {
+        alignment_period   = "300s"
+        per_series_aligner = "ALIGN_MAX"
+      }
+    }
+  }
+
+  notification_channels = var.alert_notification_channels
+  depends_on            = [google_project_service.apis]
+}
+
+# Data-access audit logs for Cloud Storage (owner, 4E). Project wide by necessity.
+resource "google_project_iam_audit_config" "storage_data_access" {
+  project = var.project_id
+  service = "storage.googleapis.com"
+
+  audit_log_config {
+    log_type = "DATA_READ"
+  }
+  audit_log_config {
+    log_type = "DATA_WRITE"
+  }
+}
+
+resource "google_pubsub_topic_iam_member" "submit" {
+  for_each = local.research_identities
+
+  topic  = google_pubsub_topic.submissions.name
+  role   = "roles/pubsub.publisher"
+  member = "serviceAccount:${google_service_account.sa[each.value].email}"
+}
+
+resource "google_pubsub_subscription_iam_member" "drain" {
+  subscription = google_pubsub_subscription.submissions_governance.name
+  role         = "roles/pubsub.subscriber"
+  member       = "serviceAccount:${google_service_account.sa["governance"].email}"
+}
+
+resource "google_service_account_iam_member" "owner_impersonation" {
+  for_each = local.impersonation_targets
+
+  service_account_id = google_service_account.sa[each.value].name
+  role               = "roles/iam.serviceAccountTokenCreator"
+  member             = var.owner_member
+}

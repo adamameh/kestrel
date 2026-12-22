@@ -65,10 +65,19 @@ from kestrel_core.audit import AuditLog
 from kestrel_core.clock import Clock, SystemClock
 from kestrel_core.domain_types import UtcDatetime
 from kestrel_core.strategy_spec import FamilyId, Hypothesis, StrategySpec
+from kestrel_validation.chain_store import CheckpointAnchor, HeadAnchor, ObjectChainStore
 from kestrel_validation.local_audit import JsonlAuditLog
+from kestrel_validation.stores import (
+    StoreConfig,
+    gcs_audit,
+    gcs_objects,
+    load_store_config,
+    memo,
+)
 
 __all__ = [
     "GENESIS_HASH",
+    "DependencyMissing",
     "FamilyBody",
     "HoldoutReadBody",
     "InMemoryLedgerStore",
@@ -90,8 +99,8 @@ __all__ = [
 ]
 
 GENESIS_HASH: Final = "0" * 64
-# Governance-owned location; tests point it at a temp dir. Moves to a governance
-# GCS bucket before Phase 5 (DECISIONS.md).
+# Local (tests/offline) location; tests point it at a temp dir. The real registry
+# is in the governance GCS bucket (4E, config/governance/stores.json).
 GOVERNANCE_DIR: Path = Path(__file__).resolve().parents[4] / "data" / "trials"
 # Owner-set weekly trial cap (Phase 4C). Tests point it at a temp file.
 CAP_PATH: Path = Path(__file__).resolve().parents[4] / "config" / "governance" / "trial_cap.json"
@@ -107,6 +116,12 @@ class LedgerIntegrityError(RuntimeError):
 
 class RegistryRefusedError(ValueError):
     """The registry refused an append (unknown family, duplicate, second holdout read)."""
+
+
+class DependencyMissing(RegistryRefusedError):  # noqa: N818 - a state, not a failure
+    """Something this append depends on is not recorded YET (e.g. the family of a
+    trial). Still a refusal for direct callers; the governance drain treats it as
+    not-yet-decided and retries (4E)."""
 
 
 class TrialMetrics(BaseModel):
@@ -418,26 +433,34 @@ class TrialRegistry:
     """Append + read only. Research may record families and trials; only
     ``kestrel_validation.promotion`` may call ``record_holdout_read`` (static guard)."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - the anchor is keyword-only
         self,
         store: LedgerStore,
         clock: Clock,
         audit: AuditLog,
         cap: TrialCap | None = None,
         cap_problem: str = "no weekly trial cap configured (owner must set it)",
+        *,
+        anchor: HeadAnchor | None = None,
     ) -> None:
         self._store = store
         self._clock = clock
         self._audit = audit
         self._cap = cap
         self._cap_problem = cap_problem
+        # 4E: on GCS the head is anchored in a governance-only checkpoint object
+        # (every append is still mirrored to the audit log).
+        self._head_anchor = anchor
 
     @property
     def audit_log(self) -> AuditLog:
         return self._audit
 
     def _anchor(self) -> str | None:
-        """Last ledger head the audit log recorded (None if nothing appended yet)."""
+        """Last ledger head the audit log recorded (None if nothing appended yet),
+        or the governance checkpoint when one is configured."""
+        if self._head_anchor is not None:
+            return self._head_anchor.read()
         for e in reversed(self._audit.entries()):
             if e.action.startswith("trial_registry.") and e.outcome == "recorded":
                 h = e.inputs.get("hash")
@@ -459,6 +482,8 @@ class TrialRegistry:
             head = current[-1].hash if current else GENESIS_HASH
             if anchor is not None and anchor != head:
                 raise LedgerIntegrityError("ledger head differs from the audit-log anchor")
+            if anchor is None and current and self._head_anchor is not None:
+                raise LedgerIntegrityError("ledger has entries but no head checkpoint")
             check(current)
             tmp = LedgerEntry(
                 seq=len(current) + 1,
@@ -479,6 +504,8 @@ class TrialRegistry:
                 inputs={"seq": entry.seq, "hash": entry.hash, **_summary(kind, data)},
                 outcome="recorded",
             )  # fmt: skip
+            if self._head_anchor is not None:
+                self._head_anchor.write(entry.seq, entry.hash, self._clock.now())
 
         try:
             entry = self._store.append(build, commit)
@@ -503,7 +530,7 @@ class TrialRegistry:
         def check(cur: Sequence[LedgerEntry]) -> None:
             fam = _family(cur, body.family_id)
             if fam is None:
-                raise RegistryRefusedError(f"family {body.family_id} is not registered")
+                raise DependencyMissing(f"family {body.family_id} is not registered")
             if body.spec.get("family_id") != body.family_id:
                 raise RegistryRefusedError("spec family_id does not match the trial's family")
             if body.spec.get("hypothesis") != fam.hypothesis.model_dump(mode="json"):
@@ -561,7 +588,7 @@ class TrialRegistry:
 
         def check(cur: Sequence[LedgerEntry]) -> None:
             if _family(cur, body.family_id) is None:
-                raise RegistryRefusedError(f"family {body.family_id} is not registered")
+                raise DependencyMissing(f"family {body.family_id} is not registered")
             if not any(
                 e.kind == "trial"
                 and e.body.get("status") == "ok"
@@ -637,7 +664,11 @@ class TrialRegistry:
     def verify(self, expected_head: str | None = None) -> None:
         """Verify the chain against ``expected_head`` or, by default, the head last
         recorded in the audit log (catches tail truncation)."""
-        _verify(self._store.entries(), expected_head or self._anchor())
+        cur = self._store.entries()
+        anchor = expected_head or self._anchor()
+        if cur and anchor is None and self._head_anchor is not None:
+            raise LedgerIntegrityError("ledger has entries but no head checkpoint")
+        _verify(cur, anchor)
 
     def family(self, family_id: str) -> FamilyBody | None:
         return _family(self._store.entries(), family_id)
@@ -707,17 +738,37 @@ class TrialRegistry:
         )
 
 
+TRIALS_PREFIX: Final = "trials/"
+TRIALS_CHECKPOINT: Final = "ledgers/trials-head.json"
+
+
 def governance_registry() -> TrialRegistry:
-    """THE trial registry: the only one run_trial, promotion and the CLI use."""
+    """THE trial registry: the only one run_trial, promotion and the CLI use.
+
+    Backend from config/governance/stores.json (4E): ``gcs`` is the governance
+    bucket, written as the governance service account; ``local`` is the JSONL
+    file (tests/offline). A missing or invalid config raises (fail closed)."""
+    cfg = load_store_config()
     clock = SystemClock()
     cap, problem = load_trial_cap()
-    return TrialRegistry(
-        JsonlLedgerStore(GOVERNANCE_DIR / "ledger.jsonl"),
-        clock,
-        JsonlAuditLog(GOVERNANCE_DIR / "audit.jsonl", clock),
-        cap,
-        problem,
-    )
+    if cfg.backend == "local":
+        return TrialRegistry(
+            JsonlLedgerStore(GOVERNANCE_DIR / "ledger.jsonl"),
+            clock,
+            JsonlAuditLog(GOVERNANCE_DIR / "audit.jsonl", clock),
+            cap,
+            problem,
+        )
+    store = memo(("trials", cfg), lambda: _gcs_store(cfg))
+    anchor = CheckpointAnchor(gcs_objects(cfg, cfg.bucket("head"), "governance"), TRIALS_CHECKPOINT)
+    return TrialRegistry(store, clock, gcs_audit(cfg), cap, problem, anchor=anchor)
+
+
+def _gcs_store(cfg: StoreConfig) -> ObjectChainStore[LedgerEntry]:
+    return ObjectChainStore(
+        gcs_objects(cfg, cfg.bucket("ledger"), "governance"), prefix=TRIALS_PREFIX,
+        model=LedgerEntry, verify=_verify, integrity_error=LedgerIntegrityError,
+    )  # fmt: skip
 
 
 def _clusters(trials: Sequence[TrialBody]) -> dict[TrialKey, TrialKey]:

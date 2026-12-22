@@ -146,3 +146,24 @@ def test_cli_network_commands_require_paper_mode(monkeypatch: pytest.MonkeyPatch
 def test_script_module_not_left_in_sys_modules() -> None:
     _load_script()
     assert "check_alpaca_keys" not in sys.modules
+
+
+def test_cli_sync_command_refuses_a_lake_holding_holdout_data(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    """Phase 4E: the research bucket never receives holdout rows again."""
+    from tests.validation.gate_world import write_lake  # noqa: PLC0415
+
+    write_lake(tmp_path, seed=1, drift=lambda _d: 0.0, holdout_drift=0.0)
+    assert main(["sync-command", "--root", str(tmp_path), "--project", "proj-123456"]) == 2
+    out = capsys.readouterr().out
+    assert "REFUSED" in out
+    assert "gcloud" not in out
+
+
+def test_cli_sync_command_refuses_full_range_metadata(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    (tmp_path / "manifest.json").write_text("{}")
+    assert main(["sync-command", "--root", str(tmp_path), "--project", "proj-123456"]) == 2
+    assert "REFUSED" in capsys.readouterr().out

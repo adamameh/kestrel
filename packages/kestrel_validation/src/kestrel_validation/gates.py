@@ -48,7 +48,9 @@ from kestrel_core.audit import AuditLog
 from kestrel_core.clock import Clock, SystemClock
 from kestrel_core.domain_types import UtcDatetime
 from kestrel_core.market_calendar import MarketCalendar
+from kestrel_validation.chain_store import CheckpointAnchor, HeadAnchor, ObjectChainStore
 from kestrel_validation.local_audit import JsonlAuditLog
+from kestrel_validation.stores import gcs_audit, gcs_objects, load_store_config, memo
 
 __all__ = [
     "GATES_DIR",
@@ -510,16 +512,21 @@ def _status_of(entries: Sequence[GateEntry], strategy_id: str) -> GateStatus | N
 class GateStore:
     """Append + read. Built only by ``governance_gate_store`` (promotion) or tests."""
 
-    def __init__(self, ledger: GateLedger, clock: Clock, audit: AuditLog) -> None:
+    def __init__(
+        self, ledger: GateLedger, clock: Clock, audit: AuditLog, anchor: HeadAnchor | None = None
+    ) -> None:
         self._ledger = ledger
         self._clock = clock
         self._audit = audit
+        self._head_anchor = anchor  # 4E: governance checkpoint on GCS
 
     @property
     def audit_log(self) -> AuditLog:
         return self._audit
 
     def _anchor(self) -> str | None:
+        if self._head_anchor is not None:
+            return self._head_anchor.read()
         for e in reversed(self._audit.entries()):
             if e.action.startswith("gates.") and e.outcome == "recorded":
                 h = e.inputs.get("hash")
@@ -555,6 +562,8 @@ class GateStore:
             self._audit.append(actor=actor, action=f"gates.{kind}",
                                inputs={"seq": entry.seq, "hash": entry.hash, **summary},
                                outcome="recorded")  # fmt: skip
+            if self._head_anchor is not None:
+                self._head_anchor.write(entry.seq, entry.hash, self._clock.now())
 
         try:
             return self._ledger.append(build, commit)
@@ -593,12 +602,26 @@ class GateStore:
         return out
 
 
+GATES_PREFIX: Final = "gates/"
+GATES_CHECKPOINT: Final = "ledgers/gates-head.json"
+
+
 def _governance_gate_store() -> GateStore:
     """THE gate store (fixed location). Called only through promotion and
-    ``gate_status`` (static guard)."""
+    ``gate_status`` (static guard). Backend from config/governance/stores.json
+    (4E): the governance bucket as the governance service account, or the local
+    JSONL file (tests/offline). A missing or invalid config raises."""
+    cfg = load_store_config()
     clock = SystemClock()
-    return GateStore(JsonlGateLedger(GATES_DIR / "gates.jsonl"), clock,
-                     JsonlAuditLog(GATES_DIR / "audit.jsonl", clock))  # fmt: skip
+    if cfg.backend == "local":
+        return GateStore(JsonlGateLedger(GATES_DIR / "gates.jsonl"), clock,
+                         JsonlAuditLog(GATES_DIR / "audit.jsonl", clock))  # fmt: skip
+    ledger = memo(("gates", cfg), lambda: ObjectChainStore(
+        gcs_objects(cfg, cfg.bucket("ledger"), "governance"), prefix=GATES_PREFIX,
+        model=GateEntry, verify=_verify, integrity_error=GateIntegrityError,
+    ))  # fmt: skip
+    anchor = CheckpointAnchor(gcs_objects(cfg, cfg.bucket("head"), "governance"), GATES_CHECKPOINT)
+    return GateStore(ledger, clock, gcs_audit(cfg), anchor)
 
 
 def gate_status(strategy_id: str) -> GateStatus | None:

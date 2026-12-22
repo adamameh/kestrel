@@ -13,6 +13,7 @@ locals {
     "monitoring.googleapis.com",
     "logging.googleapis.com",
     "policytroubleshooter.googleapis.com", # read-only IAM checks (Phase 3C follow-up)
+    "pubsub.googleapis.com",               # research -> governance submissions (Phase 4E)
   ])
 
   # One least-privilege identity per service and per agent team (CLAUDE.md).
@@ -34,6 +35,7 @@ locals {
     "team-trading"       = "Trading Team monitoring agents (never place orders)"
     "team-opportunities" = "Opportunities Team agents (scout mode only)"
     "governance"         = "Owns validation harness, trial registry, holdout, audit log, budgets (separation of duties)"
+    "promotion"          = "Promotion job: the ONLY reader of the sealed holdout bucket (Phase 4E). No other grant."
   }
 
   # Secret Manager entries: NAMES ONLY. No versions/values are created here.
