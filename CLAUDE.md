@@ -68,8 +68,11 @@ relevant section before designing or changing that part.
 0-3. Scaffold, core, agent runtime, data. Done.
 4. Validation harness and promotion gates. 4A-4D done. **4E governance on IAM** (current;
    steps 7-9 after 2026-12-29).
-5A. Analyst forecasting: forward-only forecast ledger and deterministic scorer.
-5B. Strategy research agents: hypothesis, spec, harness pipeline, trial caps, reports.
+5A. Forecasting. 5A.2 forecasting core can start now: ledger, deterministic scorer,
+    price-only statistical baselines forecasting forward daily, no LLM. 5A.1 macro data
+    proceeds in parallel once source terms are confirmed (VIX parked). 5A.3 LLM analysts
+    (only after baselines run; cost estimate + my approval first).
+5B. Literature scout, strategy researcher, red team.
 6. Command Center behind IAP (read-only first) and the Web/Dashboard Team via PRs.
 7. Ops watchdog with real invariants and alerting.
 8. Executor in PAPER and Trading Team monitoring. Only runs strategies that passed the

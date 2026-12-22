@@ -14,7 +14,12 @@ Trading is paper only. Nothing is deployed and nothing trades.
 - 4E ledgers and holdout behind IAM (steps 0-6)
 
 ## Next
-4E steps 7-9, then 5A ([ANALYST_MODE.md](ANALYST_MODE.md)), then 5B.
+4E steps 7-9, then:
+- 5A.2 ledger, scorer, price-only baselines (no LLM), can start now,
+  [ANALYST_MODE.md](ANALYST_MODE.md); forward forecasts need a current-data path
+- 5A.1 macro data in parallel once terms confirmed, [DATA_SOURCES.md](DATA_SOURCES.md)
+- 5A.3 LLM analysts (after baselines run; owner approves cost)
+- 5B literature scout, strategy researcher, red team; backlog [HYPOTHESES.md](HYPOTHESES.md)
 
 ## Data constraints
 - Alpaca free plan: live websocket limited to 30 symbols, real-time is IEX only.
@@ -26,7 +31,7 @@ Trading is paper only. Nothing is deployed and nothing trades.
 - **4E:** F01 real-write IAM test; F02 JIT-grant exposure; F03 audit-head append-only;
   F04 steps 7-9.
 - **5A:** F05 real LLM client and real cost; F06 per-agent SA at runtime; F07 persist run
-  state; F08 tamper-proof budgets.
+  state; F08 tamper-proof budgets; F41 publisher terms (5A.1); F42 licensed IV source.
 - **5B:** F09 research submits via Pub/Sub; F10 PBO replay cache; F11 forecast filters vs
   rule 4 (owner decision).
 - **6/7:** F12 approver identity; F13 approval view; F14 alerts audit grant; F15 where the

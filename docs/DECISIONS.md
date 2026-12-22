@@ -178,6 +178,8 @@ describes the `local` backend used by tests. Earlier "Phase 5" means 5A/5B.
 - 2026-12-22 Phase 4E wall test: bucket/topic/subscription checks use testIamPermissions (IAM only; immune to non-IAM 403s); real requests only for IAM-Condition cases (audit prefixes, Firestore). Positive controls: research publish, governance ledger list/get/create, head create, subscription consume. Not checked: governance create under governance/ (would leave a permanent object; the first drain proves it).
 - 2026-12-22 Phase 4E (owner): ledger, holdout and audit-head buckets get AUTHORITATIVE IAM policies (google_storage_bucket_iam_policy): projectOwner on legacyBucketOwner/legacyObjectOwner plus the explicit SA grants; Google's projectViewer/projectEditor convenience bindings removed. Migration uses removed{destroy=false}/moved blocks so no binding is revoked mid-apply (Terraform >= 1.7). Wall test asserts no convenience member on those buckets.
 - 2026-12-22 Housekeeping: `slow` pytest marker = known-answer, gate-world, robustness, null and end-to-end tests taking about 3s or more (21 tests); quick null/bootstrap unit tests stay in the fast loop. CI: fast tests on branch pushes, full suite on main pushes and nightly; no pull_request trigger (the branch push already reports on the PR head).
+- 2026-12-22 Phase 5 plan (owner): 5A.1 data, 5A.2 forecasting core without LLM, 5A.3 LLM analysts; 5B scout, researcher, red team. LLM agents only where judgment or reading is needed; every LLM analyst must beat the statistical baselines.
+- 2026-12-22 Owner: FRED/ALFRED rejected (terms prohibit store/cache/archive) and ICE HY spread dropped; macro comes from primary publishers; vintages are recorded forward with ingest time; 5A.2 may start before 5A.1.
 
 ## Open follow-ups
 
@@ -194,6 +196,8 @@ describes the `local` backend used by tests. Earlier "Phase 5" means 5A/5B.
 - F06 [Phase 5] Per-agent service accounts are declared in the registry but not yet enforced at runtime (everything runs in one process); bind tool handlers to their SA when tools touch cloud resources.
 - F07 [Phase 3C follow-up] Persist agent run state (messages, steps, pending approval, status) in kestrel-runtime so a run can be resumed from another process; keep the claim and consume in one transaction.
 - F08 [Phase 3C follow-up] Make budget counters tamper-proof: today the orchestrator SA can rewrite them (same DB as its reservations); tampering is only detectable from audit entries. Options: move counters to a governance-owned store behind a reserve API, or reconcile counters against the audit log and alert on drift.
+- F41 [Phase 5A.1, owner] Accept or reject the terms checks for Treasury, BLS, Board H.15 and the Philadelphia Fed vintages; choose a dollar-index source (docs/DATA_SOURCES.md).
+- F42 [Later] Find a licensed implied-vol source; VIX/VXN are parked (Cboe terms) and H-001 v2 is blocked.
 
 ### Phase 5B (strategy research agents)
 

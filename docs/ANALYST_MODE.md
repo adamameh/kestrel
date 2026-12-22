@@ -1,7 +1,35 @@
-# Analyst mode (Phase 5A): design only, no code yet
+# Research team and analyst mode (Phase 5): design only, no code yet
 
 Goal: measure whether an LLM analyst forecasts better than chance on forward, point-in-time
 data. Null hypothesis: it does not. CLAUDE.md hard rules apply throughout.
+
+## Design principle
+LLM agents only where judgment or reading is needed. Data ingest, statistical models and
+scoring are deterministic code. Agents propose; governance tests and decides.
+
+| Role | Kind | Phase | Does |
+|---|---|---|---|
+| Data steward | code | 5A.1 | ingest, point-in-time and quality checks |
+| Quant baselines | code | 5A.2 | GARCH/HAR volatility, trend, macro regression forecasts |
+| Scorer | code | 5A.2 | resolves and scores every forecast |
+| Analyst forecasters | LLM | 5A.3 | forecasts |
+| Literature scout | LLM | 5B | papers to hypotheses (HYPOTHESES.md) |
+| Strategy researcher | LLM | 5B | hypotheses and specs |
+| Red team | LLM | 5B | critiques a hypothesis before a trial is spent; no harness or gate access |
+
+## Sub-phases
+- 5A.2 forecasting core, can start now: ledger, scorer, price-only statistical baselines
+  on existing lake data. No LLM. Real forward forecasts also need a current-data path
+  (Open questions 3): the research lake stops before the holdout split.
+- 5A.1 macro data foundation, in parallel, once publisher terms are confirmed
+  ([DATA_SOURCES.md](DATA_SOURCES.md)). VIX is parked. Macro regression baselines wait for it.
+- 5A.3 LLM analysts: only after the baselines run, and after the owner approves a cost
+  estimate.
+
+## Statistical baselines
+- They submit to the same ledger, on the same events, and are scored by the same scorer.
+- Every LLM analyst must beat them (and the simple baselines below) to count as proven.
+- Fits use only data published at or before the forecast time.
 
 ## Placement
 - An Analyst sub-team inside Research, on the existing agent runtime: permissions, per-agent
@@ -55,4 +83,7 @@ quality report, calendar check, and an owner-approved risk-bucket assignment.
 2. "Straight to paper shadow" skips the Phase 4 gates, since LLM filters cannot be
    backtested. Phase 8 says the executor runs only gate-passed strategies. Which applies,
    and what forward evidence replaces the gates?
-3. Where the forecast counts as a trial: its own counter, or the trial registry's global N.
+3. Live forecasts need inputs dated after the holdout split, which research may not read.
+   The forecaster needs its own current-data path that cannot be used to choose or tune
+   models. Who owns it?
+4. Where the forecast counts as a trial: its own counter, or the trial registry's global N.
