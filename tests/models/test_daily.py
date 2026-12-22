@@ -66,3 +66,13 @@ def test_holes_and_out_of_session_bars_are_refused() -> None:
     late = _bars(_session(3), "100", "101")  # full-day bars on an early close
     with pytest.raises(FitError, match="outside the regular session"):
         daily_series("QQQ", a + late, [], [A, B])
+
+
+def test_a_cut_off_session_is_never_a_close() -> None:
+    """95% of the minutes are there; the missing ones are the close (or the open)."""
+    a, b = _bars(A, "100", "100"), _bars(B, "100", "101")
+    for part in (b[:-1], b[:-10], b[1:]):
+        with pytest.raises(FitError, match="first or last minute"):
+            daily_series("QQQ", a + part, [], [A, B])
+    # A midday gap like 2016-02-22 (87% present) is accepted.
+    assert daily_series("QQQ", a[:100] + a[150:] + b, [], [A, B]).days == (B.day,)

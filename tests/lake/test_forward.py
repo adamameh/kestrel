@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 from tests.ingest.test_lake_query_quality import session_bars
+from tests.validation.test_guards import _imports, _names
 
 from kestrel_core.market_calendar import SessionSpec
 from kestrel_ingest.bars import rows_to_table
@@ -69,17 +70,28 @@ def test_forward_reader_and_research_reader_see_disjoint_dates(tmp_path: Path) -
         load_forward_bars("QQQ", F, F, tmp_path)
 
 
-def test_only_ingest_and_the_forecast_side_import_the_forward_lane() -> None:
-    ingest = {"downloader.py", "cli.py"}
-    for p in [*ROOT.glob("packages/*/src/**/*.py"), *ROOT.glob("services/*/src/**/*.py")]:
+def test_only_ingest_and_the_forecast_job_reach_the_forward_lane() -> None:
+    """Alias aware, scripts included, and one step removed (``forecast_data``)."""
+    lane, data = "kestrel_lake.forward", "kestrel_validation.forecast_data"
+    allowed = {
+        "downloader.py": {f"{lane}.destination_problem"},  # writes; never reads back
+        "cli.py": {f"{lane}.destination_problem"},
+        "forecast_data.py": {f"{lane}.{n}" for n in (
+            "load_forward_actions", "load_forward_bars", "read_forward_sessions")},
+        "forecast_job.py": {f"{lane}.FORWARD_ROOT", f"{lane}.load_forward_policy",
+                            f"{data}.ForwardInputs"},
+    }  # fmt: skip
+    seen = set()
+    for p in [*ROOT.glob("packages/*/src/**/*.py"), *ROOT.glob("services/*/src/**/*.py"),
+              *ROOT.glob("scripts/**/*.py")]:  # fmt: skip
         if p == Path(forward.__file__):
             continue
-        names = {a.name for n in ast.walk(ast.parse(p.read_text()))
-                 if isinstance(n, ast.ImportFrom) and n.module == "kestrel_lake.forward"
-                 for a in n.names}  # fmt: skip
-        whole = "kestrel_lake.forward" in p.read_text() and not names
-        assert not whole, p.name
-        if p.parent.name == "kestrel_ingest" and p.name in ingest:
-            assert names == {"destination_problem"}, p.name  # writes; never reads back
-        elif p.name != "forecast_data.py":
-            assert not names, p.name
+        got = {i for i in _imports(p) if i.startswith((lane, data))} - {lane, data}
+        whole = {i for i in _names(p)[1] if i in (lane, data)}  # from kestrel_lake import forward
+        mods = {a.name for n in ast.walk(ast.parse(p.read_text())) if isinstance(n, ast.Import)
+                for a in n.names}  # fmt: skip
+        assert not whole | (mods & {lane, data}), p
+        if got:
+            assert got == allowed.get(p.name), p
+            seen.add(p.name)
+    assert seen == set(allowed)

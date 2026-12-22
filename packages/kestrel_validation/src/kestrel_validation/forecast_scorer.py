@@ -5,9 +5,12 @@
 * ``score``         per version and target: Brier, log loss, calibration, hit rate vs
   base rate; QLIKE and MSE for ``rv``.
 * ``checkpoints``   significance at the planned day counts ONLY, on exactly the first
-  60/120/250 resolved days, so looking daily changes nothing. Diebold-Mariano against
-  the target's reference (forward parameters are frozen, so nothing is estimated in
-  the evaluation sample), Holm over every version and target ever registered.
+  60/120/250 resolved days. Diebold-Mariano against the target's reference (forward
+  parameters are frozen, so nothing is estimated in the evaluation sample), Holm over
+  every version and target registered by then.
+* ``record_checkpoints``  writes each verdict to the ledger once. It is never recomputed,
+  and a test waits while an earlier forecast session is unresolved, so looking daily
+  changes nothing.
 """
 
 from __future__ import annotations
@@ -23,6 +26,8 @@ from kestrel_models.base import DailySeries, FitError
 from kestrel_models.forecaster import BANDS, FrozenForecaster, Target, band_variance
 from kestrel_validation.forecast_ledger import (
     Batch,
+    CheckpointRun,
+    CheckpointTest,
     ForecastLedger,
     Inputs,
     Outcome,
@@ -38,7 +43,8 @@ from kestrel_validation.forecast_stats import (
     squared_error,
 )
 
-__all__ = ["CheckpointResult", "Score", "checkpoints", "outcome_of", "resolve_due", "score"]
+__all__ = ["CheckpointResult", "Score", "checkpoints", "outcome_of", "record_checkpoints",
+           "resolve_due", "score"]  # fmt: skip
 
 # What each target must beat.
 BASELINE: Final[dict[Target, str]] = {
@@ -99,14 +105,14 @@ def _truth(o: Outcome, t: Target, cut: float | None) -> float | None:
 Pairs = dict[date, list[tuple[float, float]]]  # session -> (forecast, truth) per symbol
 
 
-def _pairs(ledger: ForecastLedger, f: FrozenForecaster, t: Target, batches: Sequence[Batch],
+def _pairs(f: FrozenForecaster, t: Target, batches: Sequence[Batch],
            res: dict[date, Resolution]) -> Pairs:  # fmt: skip
     out: Pairs = {}
     for b in batches:
         r = res.get(b.target_session)
         if b.version != f.version or r is None:
             continue
-        row = [(b.values[s][t], _truth(r.outcomes[s], t, ledger.vol_cut.get(s)))
+        row = [(b.values[s][t], _truth(r.outcomes[s], t, f.vol_cut.get(s)))
                for s in sorted(b.values)]  # fmt: skip
         full = [(p, y) for p, y in row if y is not None]
         if len(full) == len(row):
@@ -149,7 +155,7 @@ def score(ledger: ForecastLedger) -> list[Score]:
     for f in ledger.versions().values():
         issued = {b.target_session for b in batches if b.version == f.version}
         for t in f.targets:
-            pairs = _pairs(ledger, f, t, batches, res)
+            pairs = _pairs(f, t, batches, res)
             py = [x for row in pairs.values() for x in row]
             base = Score(f.forecaster_id, f.version, t, len(pairs), len(issued - set(pairs)))
             if not py:
@@ -184,35 +190,61 @@ class CheckpointResult:
     target: Target
     result: TestResult
     beats_baseline: bool
+    first_day: date
+    last_day: date
 
 
 def checkpoints(ledger: ForecastLedger) -> list[CheckpointResult]:
-    """Every checkpoint reached so far. Nothing is tested between or after them."""
+    """Checkpoints reached and not yet recorded. Nothing is tested between or after."""
     batches, res, versions = ledger.batches(), ledger.resolutions(), ledger.versions()
     total = ledger.trial_count()
-    first: dict[str, FrozenForecaster] = {}
+    done = {(r.days, x.version, x.target) for r in ledger.checkpoint_runs() for x in r.tests}
+    first: dict[tuple[str, Target], FrozenForecaster] = {}
+    issued: dict[str, set[date]] = {v: set() for v in versions}
     for f in versions.values():
-        first.setdefault(f.forecaster_id, f)
+        for t in f.targets:
+            first.setdefault((f.forecaster_id, t), f)
+    for b in batches:
+        issued[b.version].add(b.target_session)
     out: list[CheckpointResult] = []
     for cp in ledger.plan.checkpoints:
-        tests: list[tuple[FrozenForecaster, Target, TestResult]] = []
+        tests: list[tuple[FrozenForecaster, Target, TestResult, list[date]]] = []
         for f in versions.values():
             for t in f.targets:
-                ref = first.get(BASELINE[t])
-                if ref is None or ref.version == f.version:
+                ref = first.get((BASELINE[t], t))
+                if ref is None or ref.version == f.version or (cp.days, f.version, t) in done:
                     continue
-                mine = _pairs(ledger, f, t, batches, res)
-                theirs = _pairs(ledger, ref, t, batches, res)
+                mine = _pairs(f, t, batches, res)
+                theirs = _pairs(ref, t, batches, res)
                 days = sorted(set(mine) & set(theirs))[: cp.days]
                 if len(days) < cp.days:
                     continue
+                if any(d <= days[-1] and d not in res
+                       for d in issued[f.version] & issued[ref.version]):  # fmt: skip
+                    continue  # its outcome would change which days are the first ones
                 loss = qlike if t == "rv" else squared_error  # Brier is squared error
-                a = [_mean([loss(p, y) for p, y in theirs[d]]) for d in days]
-                b = [_mean([loss(p, y) for p, y in mine[d]]) for d in days]
-                tests.append((f, t, diebold_mariano(a, b)))
+                old = [_mean([loss(p, y) for p, y in theirs[d]]) for d in days]
+                new = [_mean([loss(p, y) for p, y in mine[d]]) for d in days]
+                tests.append((f, t, diebold_mariano(old, new), days))
         # Every pair ever registered is in the family; an untested one has p = 1.
-        ps = [r.p for _, _, r in tests] + [1.0] * (total - len(tests))
+        ps = [r.p for _, _, r, _ in tests] + [1.0] * (total - len(tests))
         ok = holm(ps, cp.alpha)
-        out += [CheckpointResult(cp.days, cp.alpha, f.forecaster_id, f.version, t, r, k)
-                for (f, t, r), k in zip(tests, ok, strict=False)]  # fmt: skip
+        out += [CheckpointResult(cp.days, cp.alpha, f.forecaster_id, f.version, t, r, k,
+                                 days[0], days[-1])
+                for (f, t, r, days), k in zip(tests, ok, strict=False)]  # fmt: skip
     return out
+
+
+def record_checkpoints(ledger: ForecastLedger, *, actor: str) -> list[CheckpointResult]:
+    """Test what is due and write it down, one entry per planned day count."""
+    due = checkpoints(ledger)
+    for days, alpha in sorted({(c.days, c.alpha) for c in due}):
+        ledger.record_checkpoint(actor=actor, run=CheckpointRun(
+            days=days, alpha=alpha, trials=ledger.trial_count(),
+            tests=tuple(CheckpointTest(
+                forecaster_id=c.forecaster_id, version=c.version, target=c.target,
+                first_day=c.first_day, last_day=c.last_day, test=c.result.test,
+                mean=c.result.mean, t=c.result.t, p=c.result.p, beats_baseline=c.beats_baseline,
+            ) for c in due if c.days == days),
+        ))  # fmt: skip
+    return due

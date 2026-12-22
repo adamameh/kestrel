@@ -25,7 +25,9 @@ from kestrel_models.base import DailySeries, FitError
 
 __all__ = ["MIN_COVERAGE", "daily_series"]
 
-MIN_COVERAGE: Final = 0.9
+# 2016-2024: every session has its first and last minute; the thinnest (2016-02-22, a
+# 47-minute gap in QQQ and TLT) has 87% of its minutes.
+MIN_COVERAGE: Final = 0.85
 STEP: Final = timedelta(minutes=5)
 
 
@@ -65,6 +67,9 @@ def daily_series(
         if any(b.ts < s.open_utc or b.end > s.close_utc for b in day):
             raise FitError(f"{symbol} {s.day}: a bar lies outside the regular session")
         last = day[-1]
+        if day[0].ts != s.open_utc or last.end != s.close_utc:
+            # A cut-off download must never pass its last print off as the close.
+            raise FitError(f"{symbol} {s.day}: the first or last minute is missing")
         if prev is not None:
             base = float(pit_adjust([prev], actions, s.day)[0].close)
             path = [base, float(day[0].open), *_five_minute_closes(day, s)]

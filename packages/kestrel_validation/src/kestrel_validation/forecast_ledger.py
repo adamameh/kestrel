@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 from collections.abc import Callable, Sequence
 from datetime import date, datetime, timedelta
@@ -40,7 +41,7 @@ from kestrel_core.clock import Clock
 from kestrel_core.domain_types import UtcDatetime
 from kestrel_core.market_calendar import MarketCalendar, Session
 from kestrel_lake.holdout import load_policy
-from kestrel_models.base import DailySeries
+from kestrel_models.base import DailySeries, FitError
 from kestrel_models.forecaster import FrozenForecaster, Target
 from kestrel_validation.chain_store import HeadAnchor, ObjectChainStore, Objects
 
@@ -48,6 +49,8 @@ __all__ = [
     "REFERENCES",
     "AlphaPlan",
     "Batch",
+    "CheckpointRun",
+    "CheckpointTest",
     "FileObjects",
     "ForecastEntry",
     "ForecastIntegrityError",
@@ -171,9 +174,35 @@ class Resolution(BaseModel):
     data_hash: dict[str, str]
 
 
-Kind = Literal["ladder", "version", "batch", "resolution"]
+class CheckpointTest(BaseModel):
+    model_config = _FROZEN
+    forecaster_id: str
+    version: str = Field(pattern=_HEX)
+    target: Target
+    first_day: date
+    last_day: date
+    test: str
+    mean: float  # average loss improvement over the baseline
+    t: float
+    p: float = Field(ge=0, le=1)
+    beats_baseline: bool
+
+
+class CheckpointRun(BaseModel):
+    """Tests that reached one planned day count together. Written once, never revised:
+    a later outcome or registration cannot re-open or re-spend a checkpoint."""
+
+    model_config = _FROZEN
+    days: int
+    alpha: float
+    trials: int = Field(ge=1)  # registered (version, target) pairs at the time
+    tests: tuple[CheckpointTest, ...] = Field(min_length=1)
+
+
+Kind = Literal["ladder", "version", "batch", "resolution", "checkpoint"]
 _BODY: Final[dict[str, type[BaseModel]]] = {
     "ladder": LadderRun, "version": FrozenForecaster, "batch": Batch, "resolution": Resolution,
+    "checkpoint": CheckpointRun,
 }  # fmt: skip
 
 
@@ -258,10 +287,12 @@ class ForecastLedger:
         inputs: Inputs,
         plan: AlphaPlan,
         vol_cut: dict[str, float],
+        approved: Callable[[str], bool],
     ) -> None:
+        """``approved(version)``: is this exact version one the owner reviewed in git?"""
         self._store, self._anchor, self._clock = store, anchor, clock
         self._audit, self._cal, self._inputs = audit, calendar, inputs
-        self.plan, self.vol_cut = plan, dict(vol_cut)
+        self.plan, self.vol_cut, self._approved = plan, dict(vol_cut), approved
 
     # ------------------------------------------------------------- reading
     def entries(self) -> list[ForecastEntry]:
@@ -284,18 +315,26 @@ class ForecastLedger:
         rs = [Resolution.model_validate(e.body) for e in self.entries() if e.kind == "resolution"]
         return {r.session: r for r in rs}
 
+    def checkpoint_runs(self) -> list[CheckpointRun]:
+        return _checkpoint_runs(self.entries())
+
     def trial_count(self) -> int:
         """Every (version, target) ever registered."""
         return sum(len(v.targets) for v in self.versions().values())
 
     # ----------------------------------------------------------- appending
-    def _append(self, actor: str, kind: Kind, body: BaseModel, check: Check) -> ForecastEntry:
+    def _append(
+        self, actor: str, kind: Kind, body: BaseModel, check: Check,
+        deadline: datetime | None = None,
+    ) -> ForecastEntry:  # fmt: skip
         data = body.model_dump(mode="json")
 
         def build(cur: Sequence[ForecastEntry]) -> ForecastEntry:
             self._check_head(cur)
-            now = self._clock.now()
-            check(cur, now)
+            check(cur, self._clock.now())
+            now = self._clock.now()  # again: the checks may rebuild inputs, which is slow
+            if deadline is not None and now > deadline:
+                raise ForecastRefused("late: the lock after the close has passed")
             tmp = ForecastEntry(
                 seq=len(cur) + 1, timestamp=now, actor=actor, kind=kind, body=data,
                 prev_hash=cur[-1].hash if cur else GENESIS_HASH, hash=GENESIS_HASH,
@@ -329,6 +368,8 @@ class ForecastLedger:
         def check(cur: Sequence[ForecastEntry], _now: datetime) -> None:
             if f.version in _versions(cur):
                 raise ForecastRefused("this version is already registered")
+            if not self._approved(f.version):
+                raise ForecastRefused("not one of the owner-reviewed frozen versions")
             sealed = load_policy().holdout_start
             if any(x.fit_through >= sealed for x in f.fits.values()):
                 raise ForecastRefused(f"parameters were fitted on data from {sealed} or later")
@@ -338,7 +379,9 @@ class ForecastLedger:
                 raise ForecastRefused("one version uses one model")
             if "vol_high" in f.targets and f.vol_cut != self.vol_cut:
                 raise ForecastRefused("vol_high cut differs from governance's")
-            if REFERENCES.get(f.forecaster_id) == f.model:
+            if f.forecaster_id in REFERENCES:
+                if REFERENCES[f.forecaster_id] != f.model:
+                    raise ForecastRefused(f"{f.forecaster_id} is reserved for its reference model")
                 return
             runs = [LadderRun.model_validate(e.body) for e in cur if e.kind == "ladder"]
             if not any(f.model in r.passed() for r in runs):
@@ -350,7 +393,9 @@ class ForecastLedger:
         def check(cur: Sequence[ForecastEntry], now: datetime) -> None:
             self._check_batch(cur, batch, now)
 
-        return self._append(actor, "batch", batch, check)
+        s = self._cal.session_on(batch.data_session)
+        lock = None if s is None else s.close_utc + timedelta(minutes=self.plan.lock_minutes)
+        return self._append(actor, "batch", batch, check, lock)
 
     def _check_batch(self, cur: Sequence[ForecastEntry], b: Batch, now: datetime) -> None:
         f = _versions(cur).get(b.version)
@@ -373,8 +418,18 @@ class ForecastLedger:
         if set(b.values) != set(f.fits) or any(set(v) != set(f.targets) for v in b.values.values()):
             raise ForecastRefused("a batch must cover every registered symbol and target")
         for sym, claimed in b.inputs_hash.items():
-            if self._inputs(sym, b.data_session).data_hash() != claimed:
+            series = self._inputs(sym, b.data_session)
+            if series.data_hash() != claimed:
                 raise ForecastRefused(f"{sym}: inputs_hash differs from governance's inputs")
+            # The numbers must be the registered model's own. Anything else is another,
+            # uncounted forecaster (or a sabotaged baseline) under a registered name.
+            try:
+                own = f.forecast(series)
+            except FitError as exc:
+                raise ForecastRefused(f"{sym}: the registered model cannot forecast: {exc}"
+                                      ) from exc  # fmt: skip
+            if any(not math.isclose(own[t], x, rel_tol=1e-9) for t, x in b.values[sym].items()):
+                raise ForecastRefused(f"{sym}: values are not the registered model's forecast")
 
     def next_session(self, s: Session) -> Session:
         nxt = self._cal.session_on(self._cal.exchange_date(self._cal.next_open(s.close_utc)))
@@ -394,6 +449,22 @@ class ForecastLedger:
                 raise ForecastRefused("already resolved")
 
         return self._append(actor, "resolution", r, check)
+
+    def record_checkpoint(self, *, actor: str, run: CheckpointRun) -> ForecastEntry:
+        def check(cur: Sequence[ForecastEntry], _now: datetime) -> None:
+            if (run.days, run.alpha) not in {(c.days, c.alpha) for c in self.plan.checkpoints}:
+                raise ForecastRefused("not a planned checkpoint")
+            if run.trials != sum(len(v.targets) for v in _versions(cur).values()):
+                raise ForecastRefused("trial count is stale")
+            done = {(r.days, t.version, t.target) for r in _checkpoint_runs(cur) for t in r.tests}
+            if any((run.days, t.version, t.target) in done for t in run.tests):
+                raise ForecastRefused("this checkpoint was already tested")
+
+        return self._append(actor, "checkpoint", run, check)
+
+
+def _checkpoint_runs(entries: Sequence[ForecastEntry]) -> list[CheckpointRun]:
+    return [CheckpointRun.model_validate(e.body) for e in entries if e.kind == "checkpoint"]
 
 
 def _versions(entries: Sequence[ForecastEntry]) -> dict[str, FrozenForecaster]:

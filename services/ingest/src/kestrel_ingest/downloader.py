@@ -62,6 +62,9 @@ _MAX_BARS_PER_DAY: Final = 960
 _CALENDAR_LOOKAHEAD_DAYS: Final = 14
 # The free plan refuses SIP queries touching the last 15 minutes (Alpaca docs).
 SIP_LAG: Final = timedelta(minutes=16)
+# It is not known whether Alpaca filters actions by ex_date or process_date. Ask past the
+# end, then keep rows by ex_date, so an action processed weeks after it goes ex is found.
+ACTIONS_LOOKAHEAD: Final = timedelta(days=45)
 
 
 @dataclass(frozen=True)
@@ -120,7 +123,7 @@ def estimate_requests(chunks: list[Chunk], start: date, end: date, *, actions: b
     bars = sum(
         math.ceil(_weekdays(c.first, c.last) * _MAX_BARS_PER_DAY / PAGE_LIMIT) for c in chunks
     )
-    years = end.year - start.year + 1
+    years = (end + ACTIONS_LOOKAHEAD).year - start.year + 1
     return bars + 1 + (years if actions else 0)
 
 
@@ -182,11 +185,13 @@ def run_download(  # noqa: PLR0913 - keyword-only run settings
         before = client.request_count
         rows = []
         stats = FilterStats()
+        day_end = _local_midnight_utc(c.last + timedelta(days=1)) - timedelta(seconds=1)
+        clipped = day_end > latest  # not all of it exists yet: never "complete"
         for page in fetch_bar_pages(
             client,
             c.symbol,
             _local_midnight_utc(c.first),
-            min(_local_midnight_utc(c.last + timedelta(days=1)) - timedelta(seconds=1), latest),
+            min(day_end, latest),
             feed=feed,
         ):
             kept, st = filter_regular_hours(page, sessions, covered, _exchange_date)
@@ -195,8 +200,8 @@ def run_download(  # noqa: PLR0913 - keyword-only run settings
         n, sha = write_partition(root, c.symbol, c.year, rows_to_table(rows))
         key = Manifest.key(c.symbol, c.year)
         manifest.chunks[key] = ChunkRecord(
-            fetched_through=c.last.isoformat(),
-            complete=c.complete_when_done,
+            fetched_through=min(c.last, _exchange_date(latest)).isoformat(),
+            complete=c.complete_when_done and not clipped,
             rows=n,
             sha256=sha,
             requests=client.request_count - before,
@@ -211,8 +216,7 @@ def run_download(  # noqa: PLR0913 - keyword-only run settings
         log.info("chunk %s: %d rows, %d requests", key, n, client.request_count - before)
 
     if with_actions:
-        summary.actions = write_actions(
-            root, list(fetch_corporate_actions(client, symbols, start, end))
-        )
+        found = fetch_corporate_actions(client, symbols, start, end + ACTIONS_LOOKAHEAD)
+        summary.actions = write_actions(root, [a for a in found if start <= a["ex_date"] <= end])
     summary.requests = client.request_count
     return summary

@@ -60,9 +60,10 @@ def daily_values(
     last: dict[date, Bar] = {}
     for b in bars:
         last[b.day] = b
-    known = [s for s in sessions if s.day in last]
-    if not known:
+    if not last:
         return {}
+    # Every session between the first and last bar: a missing one raises, never bridged.
+    known = [s for s in sessions if min(last) <= s.day <= max(last)]
     vals = values_from(daily_series(symbol, bars, actions, known))
     out = {known[0].day: DailyValues()}
     for i in range(1, len(known)):

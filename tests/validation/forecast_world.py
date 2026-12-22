@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 
@@ -54,16 +55,21 @@ class World:
     clock: FakeClock = field(default_factory=lambda: FakeClock(datetime(2027, 1, 4, tzinfo=UTC)))
     cal: MarketCalendar = field(default_factory=calendar)
     broken: set[date] = field(default_factory=set)  # sessions whose data is missing
+    approved: Callable[[str], bool] = lambda _v: True
 
     def __post_init__(self) -> None:
         self.audit = InMemoryAuditLog(self.clock)
         self.ledger = self.open()
+
+    def is_approved(self, version: str) -> bool:
+        return self.approved(version)  # looked up now, so a test can change it
 
     def open(self) -> ForecastLedger:
         return ForecastLedger(
             forecast_store(self.objects), anchor=CheckpointAnchor(self.objects, "head.json"),
             clock=self.clock, audit=self.audit, calendar=self.cal, inputs=self.inputs,
             plan=load_alpha_plan(), vol_cut=CUT,
+            approved=self.is_approved,
         )  # fmt: skip
 
     def inputs(self, symbol: str, day: date) -> DailySeries:

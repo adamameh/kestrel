@@ -50,9 +50,10 @@ from kestrel_validation.forecast_ledger import (
     forecast_store,
     load_alpha_plan,
 )
-from kestrel_validation.forecast_scorer import checkpoints, score
+from kestrel_validation.forecast_scorer import score
 from kestrel_validation.ladder import OUT_DIR, SYMBOLS, load_daily
 from kestrel_validation.local_audit import JsonlAuditLog
+from kestrel_validation.submissions import Outcome
 
 REPO = Path(__file__).resolve().parents[1]
 CONFIG = REPO / "config"
@@ -65,14 +66,14 @@ def _out(line: str) -> None:
     sys.stdout.write(line + "\n")
 
 
-def _reports() -> list[dict[str, Any]]:
-    """The newest ladder report of each kind."""
-    out = []
+def _reports(*, every: bool = False) -> list[dict[str, Any]]:
+    """The newest ladder report of each kind, or every run ever kept (for the ledger)."""
+    out: list[dict[str, Any]] = []
     for kind in ("variance", "prob_up"):
         files = sorted((REPO / OUT_DIR).glob(f"ladder-{kind}-*.json"))
         if not files:
             raise SystemExit(f"no {kind} ladder report: run the ladder first")
-        out.append(json.loads(files[-1].read_text()))
+        out += [json.loads(p.read_text()) for p in (files if every else files[-1:])]
     return out
 
 
@@ -82,6 +83,7 @@ def _ledger(calendar: MarketCalendar) -> ForecastLedger:
         forecast_store(objects), anchor=CheckpointAnchor(objects, "head.json"), clock=CLOCK,
         audit=JsonlAuditLog(REHEARSAL / "audit.jsonl", CLOCK), calendar=calendar,
         inputs=ForwardInputs().history, plan=load_alpha_plan(), vol_cut=load_cuts(CONFIG),
+        approved={f.version for f in load_forecasters(CONFIG)}.__contains__,
     )  # fmt: skip
 
 
@@ -112,21 +114,27 @@ def cmd_init() -> int:
     if ledger.entries():
         _out("REFUSED: the rehearsal ledger already has entries")
         return 2
-    for r in _reports():
+    for r in _reports(every=True):
         ledger.record_ladder(actor="forecast-job", report=r)
+    rc = 0
     for f in load_forecasters(CONFIG):
         msg = VersionMessage(actor="forecast-job", body=f).model_dump_json().encode()
         outcome, why = decide_forecast(msg, ledger)
         _out(f"{f.forecaster_id}: {outcome.value} {why}")
+        if outcome is not Outcome.RECORDED:
+            rc = 2  # a missing reference would silently leave its target untested
     _out(f"rehearsal trials: {ledger.trial_count()}")
-    return 0
+    return rc
 
 
 def _digest(ledger: ForecastLedger, rep: DailyReport, now: datetime) -> list[str]:
-    verdict: dict[tuple[str, str], str] = {}
-    for c in checkpoints(ledger):
-        word = "yes" if c.beats_baseline else "no"
-        verdict[c.version, c.target] = f"{word} at day {c.days} (p={c.result.p:.4f})"
+    said: dict[tuple[str, str], list[str]] = {}
+    for run in ledger.checkpoint_runs():
+        for c in run.tests:
+            word = "yes" if c.beats_baseline else "no"
+            said.setdefault((c.version, c.target), []).append(
+                f"{word} at day {run.days} (p={c.p:.4f})")  # fmt: skip
+    verdict = {k: ", ".join(v) for k, v in said.items()}
     rows = [ForecastRow(
         s.forecaster_id, s.target, s.days, s.unresolved, rep.missed.get(s.forecaster_id),
         s.brier, s.log_loss, s.hit_rate, s.base_rate, s.qlike, s.mse,

@@ -8,7 +8,8 @@ from pathlib import Path
 import pytest
 from tests.validation.forecast_world import CUT, DAYS, EARLY, SYMS, World, forecaster, past
 
-from kestrel_models.forecaster import BANDS
+from kestrel_models.base import DailySeries, FitError
+from kestrel_models.forecaster import BANDS, FrozenForecaster, Target
 from kestrel_validation.forecast_daily import DailyReport, run_daily
 from kestrel_validation.forecast_freeze import (
     freeze_all,
@@ -74,6 +75,24 @@ def test_bad_data_produces_no_forecast(w: World) -> None:
     assert rep.problem is not None
     w.broken.clear()
     assert _pass(w).issued == ["coin_flip"]  # recovered inside the window
+
+
+def test_one_failing_model_does_not_cost_the_others(
+    w: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    w.ledger.register(actor="t", forecaster=forecaster("base_rate", "base_rate", "up"))
+    w.at(DAYS[0], 25)
+    real = FrozenForecaster.forecast
+
+    def flaky(self: FrozenForecaster, h: DailySeries) -> dict[Target, float]:
+        if self.forecaster_id == "coin_flip":
+            raise FitError("boom")
+        return real(self, h)
+
+    monkeypatch.setattr(FrozenForecaster, "forecast", flaky)
+    rep = _pass(w)
+    assert rep.issued == ["base_rate"]
+    assert "boom" in rep.refused["coin_flip"]
 
 
 def test_freeze_takes_references_and_ladder_winners_only(tmp_path: Path) -> None:

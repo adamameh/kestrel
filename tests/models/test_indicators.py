@@ -19,6 +19,7 @@ from kestrel_core.signals import DailyValues, SessionInfo, SignalAction, SignalE
 from kestrel_core.strategy_spec import StrategySpec
 from kestrel_executor.signal_path import build_signal_engine
 from kestrel_models import MODELS
+from kestrel_models.base import FitError
 from kestrel_models.indicators import daily_values, values_from
 from kestrel_validation.perturb import perturbations
 from kestrel_validation.splits import warmup_sessions
@@ -110,3 +111,10 @@ def test_embargo_and_perturbation_cover_the_new_indicators() -> None:
 def test_timestamps_are_utc() -> None:
     s, _ = _day(date(2024, 3, 5), "1")
     assert s.open_utc == datetime(2024, 3, 5, 14, 30, tzinfo=UTC)
+
+
+def test_a_missing_session_is_never_bridged() -> None:
+    days = [_day(date(2024, 3, d), p) for d, p in ((4, "100"), (5, "101"), (6, "102"))]
+    bars = days[0][1] + days[2][1]
+    with pytest.raises(FitError, match="0 of 30"):
+        daily_values("QQQ", bars, [], [s for s, _ in days])

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import pyarrow.parquet as pq
@@ -302,3 +302,45 @@ def test_same_day_request_stays_clear_of_the_recent_sip_window(
     assert set(ends) == {"2017-01-04T21:04:00Z"}
     t = query(tmp_path, "SELECT count(*) n FROM bars_1m").to_pylist()
     assert t == [{"n": 390}]  # the whole session is still there
+
+
+def test_a_year_that_has_not_finished_is_never_complete(tmp_path: Path) -> None:
+    """Asking for the rest of 2017 on Dec 27 must not stop later runs fetching it."""
+    fake = FakeAlpaca(sessions=weekday_sessions(date(2017, 12, 26), date(2018, 1, 12), set()))
+    early, later = datetime(2017, 12, 27, 22, tzinfo=UTC), datetime(2018, 1, 5, tzinfo=UTC)
+
+    def go(now: datetime) -> Manifest:
+        run_download(fake.client(), tmp_path, symbols=["TLT"], start=date(2017, 12, 26),
+                     end=date(2017, 12, 31), feed="sip", now=lambda: now,
+                     with_actions=False)  # fmt: skip
+        return Manifest.load_or_new(tmp_path, "sip")
+
+    m = go(early)
+    assert not m.is_complete("TLT", 2017)
+    assert m.chunks[Manifest.key("TLT", 2017)].fetched_through == "2017-12-27"
+    assert go(later).is_complete("TLT", 2017)
+
+
+def test_actions_are_asked_for_past_the_end_and_kept_by_ex_date(
+    fake: FakeAlpaca, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Works whichever date Alpaca filters on: here it returns everything it has."""
+    dates = (date(2016, 12, 1), date(2017, 1, 4), date(2017, 1, 20))
+    rows: list[dict[str, object]] = [
+        {"id": f"d{i}", "symbol": "TLT", "type": "cash_dividend", "ex_date": d,
+         "process_date": date(2017, 1, 30), "old_rate": None, "new_rate": None,
+         "cash_rate": 0.2, "special": None}
+        for i, d in enumerate(dates)
+    ]  # fmt: skip
+    asked: list[date] = []
+
+    def fetch(_c: object, _s: object, _start: date, end: date) -> list[dict[str, object]]:
+        asked.append(end)
+        return rows
+
+    monkeypatch.setattr("kestrel_ingest.downloader.fetch_corporate_actions", fetch)
+    end = date(2017, 1, 5)
+    run_download(fake.client(), tmp_path, symbols=["TLT"], start=date(2017, 1, 3), end=end,
+                 feed="sip", now=lambda: LATER)  # fmt: skip
+    assert asked == [end + timedelta(days=45)]
+    assert query(tmp_path, "SELECT id FROM corporate_actions").to_pylist() == [{"id": "d1"}]

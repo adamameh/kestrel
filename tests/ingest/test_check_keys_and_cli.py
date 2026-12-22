@@ -119,8 +119,8 @@ def test_cli_sync_command_never_deletes(capsys: pytest.CaptureFixture[str], tmp_
 def test_cli_estimate_is_offline(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
     rc = main(["estimate", "--root", str(tmp_path), "--start", "2016-01-01", "--end", "2016-12-31"])
     assert rc == 0
-    # 4 symbols x 26 pages + 1 calendar + 1 corporate-actions year.
-    assert "upper-bound requests: 106" in capsys.readouterr().out
+    # 4 symbols x 26 pages + 1 calendar + 2 corporate-actions years (45-day lookahead).
+    assert "upper-bound requests: 107" in capsys.readouterr().out
 
 
 def test_cli_download_refuses_over_cap_before_loading_keys(

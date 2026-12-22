@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 from tests.validation.forecast_world import CUT, DAYS, EARLY, SYMS, World, forecaster, past
 
+from kestrel_models.base import DailySeries
 from kestrel_models.forecaster import FrozenForecaster, freeze
 from kestrel_validation.chain_store import CheckpointAnchor
 from kestrel_validation.forecast_intake import BatchMessage, VersionMessage, decide_forecast
@@ -111,12 +112,14 @@ def test_registration_rules(w: World) -> None:
     w.ledger.record_ladder(actor="t", report=lost)
     with pytest.raises(ForecastRefused, match="recorded ladder"):
         w.ledger.register(actor="t", forecaster=forecaster("momentum", "momentum", "up"))
-    # A reference's name does not smuggle in another model.
-    with pytest.raises(ForecastRefused, match="recorded ladder"):
+    # A reference's name does not smuggle in another model, even a ladder winner (below).
+    with pytest.raises(ForecastRefused, match="reserved"):
         w.ledger.register(actor="t", forecaster=forecaster("coin_flip", "momentum", "up"))
     won = {"steps": [{"challenger": "momentum", "passed": True}]}
     w.ledger.record_ladder(actor="t", report=won)
     w.ledger.register(actor="t", forecaster=forecaster("momentum", "momentum", "up"))
+    with pytest.raises(ForecastRefused, match="reserved"):
+        w.ledger.register(actor="t", forecaster=forecaster("coin_flip", "momentum", "up"))
 
     sealed = [past(s, last=date(2025, 6, 18)) for s in SYMS]
     with pytest.raises(ForecastRefused, match="fitted on data"):
@@ -131,6 +134,49 @@ def test_registration_rules(w: World) -> None:
         actor="t", forecaster=forecaster("rolling_std", "rolling_std", "vol_high", "rv")
     )
     assert w.ledger.trial_count() == 3
+
+
+def test_only_owner_reviewed_versions_register(w: World) -> None:
+    good = forecaster("h001_band", "rolling_std", "inside_1", "inside_165")
+    w.approved = {good.version}.__contains__
+    c = good.calibration[SYMS[0]]
+    grid = c.model_copy(update={"abs_z": (9.0,) * len(c.abs_z)})
+    fake = good.model_copy(update={"calibration": {**good.calibration, SYMS[0]: grid}})
+    with pytest.raises(ForecastRefused, match="owner-reviewed"):
+        w.ledger.register(actor="t", forecaster=fake)
+    w.ledger.register(actor="t", forecaster=good)
+
+
+def test_values_must_be_the_registered_models_own(w: World, coin: FrozenForecaster) -> None:
+    """Otherwise many models hide behind one trial, or a baseline is sabotaged."""
+    w.at(D, 20)
+    b = w.batch(coin, D)
+    other = b.model_copy(update={"values": {**b.values, SYMS[1]: {"up": 0.51}}})
+    with pytest.raises(ForecastRefused, match="not the registered model"):
+        w.ledger.submit(actor="t", batch=other)
+    roll = forecaster("rolling_std", "rolling_std", "rv")
+    w.ledger.register(actor="t", forecaster=roll)
+    early = b.model_copy(update={"forecaster_id": "rolling_std", "version": roll.version,
+                                 "values": {s: {"rv": 1.0} for s in SYMS}})  # fmt: skip
+    with pytest.raises(ForecastRefused, match="cannot forecast"):  # 1 session, needs 20
+        w.ledger.submit(actor="t", batch=early)
+    w.ledger.submit(actor="t", batch=b)
+
+
+def test_the_lock_is_checked_again_after_the_slow_rebuild(
+    w: World, coin: FrozenForecaster, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    w.at(D, 59.9)
+    b, read = w.batch(coin, D), w.inputs
+
+    def slow(symbol: str, day: date) -> DailySeries:
+        w.at(D, 61)
+        return read(symbol, day)
+
+    monkeypatch.setattr(w.ledger, "_inputs", slow)
+    with pytest.raises(ForecastRefused, match="late"):
+        w.ledger.submit(actor="t", batch=b)
+    assert w.ledger.batches() == []
 
 
 def test_tampering_and_truncation_are_detected(w: World, coin: FrozenForecaster) -> None:

@@ -15,6 +15,7 @@ from arch import arch_model
 from tests.models.sims import simulate
 
 from kestrel_models import MODELS, DailySeries, FitError, Fitted
+from kestrel_validation.ladder import walk
 
 PKG = Path(__file__).resolve().parents[2] / "packages/kestrel_models/src/kestrel_models"
 S = simulate(3, "gjr", 900)
@@ -31,6 +32,12 @@ def test_forecast_ignores_everything_after_t(name: str) -> None:
     a, b = m.fit(S.slice(0, cut)), m.fit(wild.slice(0, cut))
     assert a == b
     assert m.forecast(a, S.slice(100, cut)) == m.forecast(b, wild.slice(100, cut))
+    # Those slices are equal by construction; the walk decides which slices are used.
+    x, y = walk(name, S, 600, 50), walk(name, wild, 600, 50)
+    k = cut - 600
+    assert x.forecasts[: k + 1] == y.forecasts[: k + 1]
+    if name not in ("coin_flip", "constant_var"):
+        assert x.forecasts[k + 1 :] != y.forecasts[k + 1 :]
 
 
 @pytest.mark.parametrize("name", sorted(MODELS))

@@ -20,8 +20,13 @@ from kestrel_core.market_calendar import MarketCalendar, Session
 from kestrel_models.base import DailySeries, FitError
 from kestrel_models.forecaster import FrozenForecaster
 from kestrel_validation.forecast_intake import BatchMessage
-from kestrel_validation.forecast_ledger import Batch, ForecastLedger, Inputs
-from kestrel_validation.forecast_scorer import resolve_due
+from kestrel_validation.forecast_ledger import (
+    Batch,
+    ForecastIntegrityError,
+    ForecastLedger,
+    Inputs,
+)
+from kestrel_validation.forecast_scorer import record_checkpoints, resolve_due
 from kestrel_validation.submissions import Outcome
 
 __all__ = ["DailyReport", "data_ready_at", "missed_sessions", "run_daily"]
@@ -90,6 +95,7 @@ def run_daily(  # noqa: PLR0913 - keyword-only wiring
     late = s is not None and now > s.close_utc + timedelta(minutes=ledger.plan.lock_minutes)
     rep = DailyReport(session=s.day if s is not None and due and not late else None)
     rep.resolved, rep.unresolved = resolve_due(ledger, calendar, inputs, now, actor=ACTOR)
+    record_checkpoints(ledger, actor=ACTOR)
     if s is not None and rep.session is not None:
         _issue(ledger, inputs, send, clock, s, rep)
     rep.missed = missed_sessions(ledger, calendar, first, clock())
@@ -117,14 +123,27 @@ def _issue(  # noqa: PLR0913, PLR0917 - internal step of run_daily
         if n < f.min_history:
             rep.waiting[f.forecaster_id] = f"{n} of {f.min_history} sessions"
             continue
-        batch = Batch(
-            forecaster_id=f.forecaster_id, version=f.version, data_session=s.day,
-            target_session=target, issued_at=clock(), data_cutoff=s.close_utc,
-            inputs_hash={k: cache[k].data_hash() for k in f.fits},
-            values={k: f.forecast(cache[k]) for k in f.fits},
-        )  # fmt: skip
-        outcome, why = send(BatchMessage(actor=ACTOR, body=batch).model_dump_json().encode())
-        if outcome is Outcome.REFUSED:
-            rep.refused[f.forecaster_id] = why
-        else:
-            rep.issued.append(f.forecaster_id)
+        try:
+            _send_one(f, cache, send, clock, s, target, rep)
+        except ForecastIntegrityError:
+            raise  # the ledger is broken: stop everything
+        except (FitError, OSError, ValueError, RuntimeError) as exc:
+            # One bad model must not cost the others their session.
+            rep.refused[f.forecaster_id] = f"failed: {type(exc).__name__}: {exc}"[:200]
+
+
+def _send_one(  # noqa: PLR0913, PLR0917 - internal step of _issue
+    f: FrozenForecaster, cache: dict[str, DailySeries], send: Send,
+    clock: Callable[[], datetime], s: Session, target: date, rep: DailyReport,
+) -> None:  # fmt: skip
+    batch = Batch(
+        forecaster_id=f.forecaster_id, version=f.version, data_session=s.day,
+        target_session=target, issued_at=clock(), data_cutoff=s.close_utc,
+        inputs_hash={k: cache[k].data_hash() for k in f.fits},
+        values={k: f.forecast(cache[k]) for k in f.fits},
+    )  # fmt: skip
+    outcome, why = send(BatchMessage(actor=ACTOR, body=batch).model_dump_json().encode())
+    if outcome is Outcome.REFUSED:
+        rep.refused[f.forecaster_id] = why
+    else:
+        rep.issued.append(f.forecaster_id)

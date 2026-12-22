@@ -12,13 +12,23 @@ from tests.validation.forecast_world import CUT, DAYS, SYMS, World, forecaster, 
 
 from kestrel_models.forecaster import FrozenForecaster, Target, band_variance
 from kestrel_validation.forecast_ledger import (
+    AlphaPlan,
     Batch,
+    Checkpoint,
+    CheckpointRun,
     ForecastLedger,
+    ForecastRefused,
     Outcome,
     Resolution,
     load_alpha_plan,
 )
-from kestrel_validation.forecast_scorer import checkpoints, outcome_of, resolve_due, score
+from kestrel_validation.forecast_scorer import (
+    checkpoints,
+    outcome_of,
+    record_checkpoints,
+    resolve_due,
+    score,
+)
 
 
 def test_outcome_bands_use_only_earlier_sessions() -> None:
@@ -96,6 +106,9 @@ class Record(ForecastLedger):
     def resolutions(self) -> dict[date, Resolution]:
         return self._r
 
+    def checkpoint_runs(self) -> list[CheckpointRun]:
+        return []
+
     def trial_count(self) -> int:
         return len(self._fs) + self._extra
 
@@ -108,13 +121,28 @@ def _direction(rule: Rule, n: int, seed: int, extra: int = 0) -> Record:
     return Record(fs, "up", n, seed, extra)
 
 
-def test_pure_noise_does_not_beat_the_coin_flip() -> None:
-    """200 independent noise forecasters over the full plan: total alpha is 5%, and
-    noise costs Brier, so false proofs must be rarer than that."""
-    noise: Rule = lambda r, _y: float(np.clip(0.5 + 0.1 * r.standard_normal(), 0.01, 0.99))  # noqa: E731
-    false = sum(any(c.beats_baseline for c in checkpoints(_direction(noise, 250, s)))
-                for s in range(200))  # fmt: skip
-    assert false <= 10, false
+def _slow_noise(seed: int) -> Rule:
+    """Noise whose size drifts slowly, so its losses are autocorrelated."""
+    r = np.random.default_rng([seed, 99])
+    level = 0.0
+
+    def rule(_r: np.random.Generator, _y: float) -> float:
+        nonlocal level
+        level = 0.9 * level + 0.05 * r.standard_normal()
+        return float(np.clip(0.5 + level, 0.01, 0.99))
+
+    return rule
+
+
+def test_an_equally_good_forecaster_is_proven_at_most_at_the_planned_rate() -> None:
+    """A true null: baseline and challenger are the same kind of noise. Two registered
+    trials share 5%, so about 2.5% of 300 records may pass. Zero would mean the test
+    cannot fire; more than 16 has probability under 1% at 2.5%."""
+    false = 0
+    for s in range(300):
+        fs: Rules = {"c": (COIN, _slow_noise(2 * s)), "m": (CAND, _slow_noise(2 * s + 1))}
+        false += any(c.beats_baseline for c in checkpoints(Record(fs, "up", 250, s, extra=0)))
+    assert 1 <= false <= 16, false
 
 
 def test_a_planted_signal_is_detected() -> None:
@@ -160,3 +188,58 @@ def test_scores_have_known_values() -> None:
     assert 0.5 <= s.base_rate < 0.7
     assert [(round(p, 3), f) for p, f, _ in s.calibration] == [(0.1, 0.0), (0.9, 1.0)]
     assert sum(n for _, _, n in s.calibration) == 200
+
+
+def _live(w: World, n: int) -> tuple[FrozenForecaster, FrozenForecaster]:
+    """n issued sessions for the coin and the base rate, through the real ledger."""
+    coin = forecaster("coin_flip", "coin_flip", "up")
+    base = forecaster("base_rate", "base_rate", "up")
+    for f in (coin, base):
+        w.ledger.register(actor="t", forecaster=f)
+    for d in DAYS[:n]:
+        w.at(d, 5)
+        for f in (coin, base):
+            w.ledger.submit(actor="t", batch=w.batch(f, d))
+    return coin, base
+
+
+def _short_plan(w: World) -> None:
+    w.ledger.plan = AlphaPlan(checkpoints=(Checkpoint(days=30, alpha=0.05),), lock_minutes=60,
+                              approved_by="t", approved_on=DAYS[0], note="test")  # fmt: skip
+
+
+def test_a_checkpoint_is_written_once_and_later_trials_cannot_change_it() -> None:
+    w = World()
+    _short_plan(w)
+    _live(w, 31)
+    w.at(DAYS[31], 5)
+    resolve_due(w.ledger, w.cal, w.inputs, w.clock.now(), actor="t")
+    (c,) = record_checkpoints(w.ledger, actor="t")
+    (run,) = w.ledger.checkpoint_runs()
+    assert (run.days, run.trials, run.tests[0].p) == (30, 2, c.result.p)
+    assert (run.tests[0].first_day, run.tests[0].last_day) == (DAYS[1], DAYS[30])
+    w.ledger.register(actor="t", forecaster=forecaster("rolling_std", "rolling_std", "rv"))
+    assert record_checkpoints(w.ledger, actor="t") == []
+    assert w.ledger.checkpoint_runs() == [run]
+    again = run.model_copy(update={"trials": 3})
+    with pytest.raises(ForecastRefused, match="already tested"):
+        w.ledger.record_checkpoint(actor="t", run=again)
+    with pytest.raises(ForecastRefused, match="planned"):
+        w.ledger.record_checkpoint(actor="t", run=again.model_copy(update={"days": 31}))
+    with pytest.raises(ForecastRefused, match="stale"):
+        w.ledger.record_checkpoint(actor="t", run=run)
+
+
+def test_a_checkpoint_waits_for_an_earlier_unresolved_session() -> None:
+    w = World()
+    _short_plan(w)
+    _live(w, 31)
+    w.broken.add(DAYS[5])
+    w.at(DAYS[31], 5)
+    resolve_due(w.ledger, w.cal, w.inputs, w.clock.now(), actor="t")
+    assert len(w.ledger.resolutions()) == 30  # enough days, but the wrong ones
+    assert record_checkpoints(w.ledger, actor="t") == []
+    w.broken.clear()
+    resolve_due(w.ledger, w.cal, w.inputs, w.clock.now(), actor="t")
+    (c,) = record_checkpoints(w.ledger, actor="t")
+    assert c.last_day == DAYS[30]

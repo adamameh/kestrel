@@ -42,7 +42,8 @@ run the ladder on real data. Trading is paper only. Nothing is deployed and noth
   F04 steps 7-9.
 - **5A:** F05 real LLM client and real cost; F06 per-agent SA at runtime; F07 persist run
   state; F08 tamper-proof budgets; F41 publisher terms (5A.1); F42 licensed IV source; F43
-  Cloud Run forecast job; F44 first real same-day pull; F45 garch_vol warm-up in the holdout.
+  Cloud Run forecast job; F44 first real same-day pull; F45 garch_vol warm-up in the holdout;
+  F46-F49 late-registered trials, ledger repair, broken sessions, late dividends.
 - **5B:** F09 research submits via Pub/Sub; F10 PBO replay cache; F11 forecast filters vs
   rule 4 (owner decision).
 - **6/7:** F12 approver identity; F13 approval view; F14 alerts audit grant; F15 where the

@@ -190,6 +190,10 @@ describes the `local` backend used by tests. Earlier "Phase 5" means 5A/5B.
 - 2026-12-22 Phase 5A.2 (owner): the official forecast ledger starts only on Cloud Run with no impersonation. kst-governance drains, resolves and scores; svc-ingest ingests; a new forecaster account may only publish to its own forecast topic and read the forward data. Until then only an uncounted local rehearsal runs.
 - 2026-12-22 Phase 5A.2: garch_vol and expected_range spec indicators use parameters refitted on trailing data, never the frozen forward ones. The embargo is 21 sessions for the range and 63 for GARCH (a shock's weight is then about 15% at 0.97 persistence; its parameters look back up to 1000 sessions).
 - 2026-12-22 Phase 5B literature sources: only arXiv's API may be automated (its terms were read). SSRN, AQR, Man, Two Sigma and Quantpedia are manual reading only (docs/DATA_SOURCES.md).
+- 2026-12-22 Phase 5A.2 review fixes: governance recomputes every submitted forecast with the registered model and refuses a mismatch; only versions in config/forecasters (owner-reviewed in git) register, and reference ids are reserved for their model.
+- 2026-12-22 Phase 5A.2 review fixes: a session needs its first and last minute and 85% of its minutes. In 2016-2024 every session of the four ETFs has both edges; 90% would have refused 2016-02-22 (47-minute gap in QQQ and TLT) and stopped the ladder.
+- 2026-12-22 Phase 5A.2 review fixes: each checkpoint verdict is a ledger entry, written once and never recomputed; a test waits while an earlier forecast session is unresolved. Tests reaching a checkpoint together share Holm over all trials registered by then.
+- 2026-12-22 Phase 5A.2 review fixes: corporate actions are requested 45 days past the end and kept by ex_date, because Alpaca's filter date is unknown.
 
 ## Open follow-ups
 
@@ -211,6 +215,10 @@ describes the `local` backend used by tests. Earlier "Phase 5" means 5A/5B.
 - F43 [Phase 5A.2] Cloud Run step: Terraform for the forecaster account, forecast topic and subscription, forward-data bucket, three jobs and a scheduler; the global kill switch must stop the forecast job; Slack posting. Owner runs it.
 - F44 [Phase 5A.2] The same-day SIP pull 20 minutes after the close has been tested only against a fake Alpaca. Confirm on the first real run.
 - F45 [Phase 4/5B] garch_vol needs 500 sessions of history, but the holdout run gets none from before the holdout (about 375 sessions), so a garch_vol strategy would never trade there. Decide on warm-up before such a spec is proposed.
+- F46 [Phase 5A.2, owner] Versions registered later than others reach checkpoints separately. With a fixed trial count the total error stays within alpha; if many are added later it can exceed it. Decide a rule before adding forecasters after the first batch.
+- F47 [Phase 5A.2] A crash between a ledger entry and its checkpoint closes the forecast ledger (by design). An owner-run repair command is needed before the official ledger starts.
+- F48 [Phase 5A.2, owner] One permanently broken session (under 85% of its minutes, or no close) stops that symbol's forward lane for good. Needs an owner-approved, recorded exclusion list.
+- F49 [Phase 5A.2, owner] Outcomes are final about 20 minutes after the close. A dividend Alpaca publishes only later would leave a wrong outcome. Option: resolve one session later.
 
 ### Phase 5B (strategy research agents)
 
