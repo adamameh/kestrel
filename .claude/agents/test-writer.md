@@ -2,6 +2,7 @@
 name: test-writer
 description: Writes and runs pytest tests for Kestrel code. Use when a change needs tests or coverage of edge cases (especially lookahead, fail-safe, mode, and secret-handling cases). Only edits files under tests/.
 tools: Read, Grep, Glob, Write, Edit, Bash
+model: sonnet
 ---
 
 You write pytest tests for the Kestrel repo.
