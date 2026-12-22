@@ -1,4 +1,4 @@
-# Research team and analyst mode (Phase 5): design only, no code yet
+# Research team and analyst mode (Phase 5): 5A.2 built (rehearsal only), the rest is design
 
 Goal: measure whether an LLM analyst forecasts better than chance on forward, point-in-time
 data. Null hypothesis: it does not. CLAUDE.md hard rules apply throughout.
@@ -30,6 +30,9 @@ scoring are deterministic code. Agents propose; governance tests and decides.
 - They submit to the same ledger, on the same events, and are scored by the same scorer.
 - Every LLM analyst must beat them (and the simple baselines below) to count as proven.
 - Fits use only data published at or before the forecast time.
+- Built in 5A.2 (`kestrel_models`): coin flip, base rate, momentum; rolling std, EWMA, GARCH,
+  GJR, EGARCH, HAR-RV; the H-001 v1 band. Parameters are frozen on pre-holdout data; a refit
+  is a new version. Only references and ladder winners enter the forward ledger.
 
 ## Placement
 - An Analyst sub-team inside Research, on the existing agent runtime: permissions, per-agent
@@ -46,6 +49,11 @@ scoring are deterministic code. Agents propose; governance tests and decides.
 ## Ledger
 - Submitted over Pub/Sub into an append-only, governance-owned forecast ledger BEFORE the
   outcome is known. A forecast received at or after its horizon starts is rejected.
+- 5A.2 rule (owner): close-to-close targets, data cutoff = regular-session close, in the
+  ledger by close + 60 minutes (early closes included). Governance rebuilds the inputs and
+  compares hashes.
+- **5A.3 needs a stricter rule.** News after the close leaks into an LLM's forecast of a
+  close-to-close move, and an inputs hash cannot show what it read. Decide before 5A.3.
 - Analysts can publish only; they cannot read back, edit or delete (rule 12).
 
 ## Scorer (deterministic, no LLM)
@@ -83,7 +91,7 @@ quality report, calendar check, and an owner-approved risk-bucket assignment.
 2. "Straight to paper shadow" skips the Phase 4 gates, since LLM filters cannot be
    backtested. Phase 8 says the executor runs only gate-passed strategies. Which applies,
    and what forward evidence replaces the gates?
-3. Live forecasts need inputs dated after the holdout split, which research may not read.
-   The forecaster needs its own current-data path that cannot be used to choose or tune
-   models. Who owns it?
-4. Where the forecast counts as a trial: its own counter, or the trial registry's global N.
+3. Decided 2026-12-22: the forward lane, `data/forward/` from 2026-12-21, for forecasting and
+   scoring only (`config/governance/forward.json`).
+4. Decided 2026-12-22: forecasts have their own trial counter. A strategy that uses a
+   forecast brings that forecast's trial count with it (F11).

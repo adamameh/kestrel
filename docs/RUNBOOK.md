@@ -143,9 +143,24 @@ uv run python -m kestrel_ingest sync-command --project kestrel-agent-518402   # 
   run it again to resume. Interrupted years are re-fetched in full.
 - The sync command uploads only; it never deletes objects in the bucket. Old
   object versions are deleted 30 days after they stop being current (lifecycle rule).
-- **After the 4E split do not run `download` into `data/lake/`**: it would pull holdout-period
-  rows into the research tree (and `sync-command` would then refuse). See DECISIONS F36.
+- `download` refuses dates from 2025-06-18 on, so pass `--end 2025-06-17` or earlier. Dates from
+  2026-12-21 go only to `data/forward/`, which the forecast job fills (below).
 - Query: `from kestrel_ingest.query import query; query(Path("data/lake"), "SELECT ...")`.
+
+## Forecast rehearsal (Phase 5A.2, local, NOT counted)
+No orders, LLM, Slack posts or cloud writes. `run` reads the `alpaca-data-*` keys and market data.
+```sh
+export KESTREL_MODE=paper KESTREL_GCP_PROJECT_ID=kestrel-agent-518402
+uv run python -m kestrel_validation.ladder      # pre-holdout data; reports in data/forecast_research/
+uv run python scripts/forecast_job.py freeze    # writes config/forecasters/ and forecast_events.json: review
+uv run python scripts/forecast_job.py init      # registers them in data/forecast_rehearsal/
+uv run python scripts/forecast_job.py run       # every session, 20 to 60 minutes after the close
+```
+- `run` is safe to repeat. After close + 60 minutes it only resolves; that session is missed.
+- To stop: do not run it. There is no scheduler yet.
+- `freeze` refuses to overwrite: a refit is a new version and a new trial.
+- `ForecastIntegrityError`: the ledger was edited or a write was interrupted. Nothing more is
+  accepted. Keep the folder for inspection and start a new rehearsal elsewhere.
 
 ## Backtests as trials (governance runs them all, Phase 4E)
 Every backtest is a trial in the append-only registry (GCS, `trials/` in the
@@ -307,9 +322,6 @@ hand is removed at the next apply. Check:
     gcloud storage buckets get-iam-policy gs://$P-kestrel-holdout
     gcloud storage buckets describe gs://$P-kestrel-holdout --format="yaml(uniform_bucket_level_access,public_access_prevention)"
 
-### New holdout data (later downloads)
-Never overwrite holdout objects (the retention policy refuses anyway). Rows dated
-after the last batch become a NEW batch: `batch-000N/` with its own split_manifest.json,
-uploaded with `--no-clobber` and verified with `verify_upload.py --prefix batch-000N/
---other-prefixes-ok`. The promotion merge refuses duplicate bars or session days across
-batches. A tool to build batch N from fresh ingest is not written yet (follow-up).
+### New holdout data: none
+The holdout is closed: it ends 2026-12-18 (`holdout_end`). Data from 2026-12-21 is the forward
+lane and never becomes a holdout batch; the merge refuses a batch holding later rows.

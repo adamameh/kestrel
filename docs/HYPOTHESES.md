@@ -15,9 +15,10 @@ registered; every variant is a trial. All tests respect the sealed holdout (2025
   close, scaled to one day (/ sqrt(252)). **v2 is blocked until a licensed implied-vol source
   exists** (Cboe terms; DATA_SOURCES.md).
 - To fix before any test (each choice is a trial): band centre (proposed: prior close).
-- Also a 5A forecast: "closes inside band, p".
-- Missing from the spec schema: expected-range upper and lower (realized vol over past
-  sessions; implied vol from VXN); first-touch state; stop relative to the band (only ATR
+- Also a 5A forecast: "closes inside band, p" (5A.2 `h001_band`: 20-session band around the
+  prior close).
+- In the spec schema since 5A.2: `expected_range_upper/lower` (realized vol, prior close).
+- Still missing: the implied-vol range from VXN; first-touch state; stop relative to the band (only ATR
   or percent stops exist); target at VWAP or midpoint (only R-multiple targets; a VWAP
   exit can use `vwap_dist`). One spec has one direction, so each side is its own spec.
 
@@ -30,6 +31,10 @@ registered; every variant is a trial. All tests respect the sealed holdout (2025
   primary evidence. (Proposed boundary: journal publication date.)
 - Prioritise time-series and intraday papers. Cross-sectional and fundamentals papers are
   out of scope for now.
+- Sources, and which may be read by a program: [DATA_SOURCES.md](DATA_SOURCES.md#literature-5b-scout).
+- Forums, Reddit and Medium are leads only, never evidence.
+- Store the citation, date, claimed result and our own summary. Never a copy of the paper.
+- Flag scope mismatch: many results are for futures or stock factors, not our four ETFs.
 
 ## Seeds
 ### H-002 Time-series momentum

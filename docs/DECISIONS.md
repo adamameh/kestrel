@@ -180,6 +180,16 @@ describes the `local` backend used by tests. Earlier "Phase 5" means 5A/5B.
 - 2026-12-22 Housekeeping: `slow` pytest marker = known-answer, gate-world, robustness, null and end-to-end tests taking about 3s or more (21 tests); quick null/bootstrap unit tests stay in the fast loop. CI: fast tests on branch pushes, full suite on main pushes and nightly; no pull_request trigger (the branch push already reports on the PR head).
 - 2026-12-22 Phase 5 plan (owner): 5A.1 data, 5A.2 forecasting core without LLM, 5A.3 LLM analysts; 5B scout, researcher, red team. LLM agents only where judgment or reading is needed; every LLM analyst must beat the statistical baselines.
 - 2026-12-22 Owner: FRED/ALFRED rejected (terms prohibit store/cache/archive) and ICE HY spread dropped; macro comes from primary publishers; vintages are recorded forward with ingest time; 5A.2 may start before 5A.1.
+- 2026-12-22 Phase 5A.2 (owner): forward lane. Data from 2026-12-21 lives only in data/forward, for forecasting and scoring: never tuning, strategy research or a holdout batch. holdout_end is pinned at 2026-12-18. Ingest refuses holdout or forward dates anywhere else, and the merge refuses holdout batches with later rows. Closes F36.
+- 2026-12-22 Phase 5A.2 (owner): forecasts are close-to-close, cutoff = regular-session close, locked at close + 60 minutes on governance's clock; governance rebuilds the inputs and compares inputs_hash.
+- 2026-12-22 Phase 5A.2 (owner): forecast trials have their own counter (every registered version x target, for good). A forecast used by any strategy later brings its forecast trial count with it (F11).
+- 2026-12-22 Phase 5A.2 (owner): significance only at 60/120/250 resolved days, alpha 0.005/0.015/0.03 (config/governance/forecast_alpha.json), Holm over every registered trial. Testing after day 250 needs a new owner-approved plan.
+- 2026-12-22 Phase 5A.2 (owner): ladder pass = one-sided p < 0.05 pooled over symbols; Clark-West for nested pairs, Diebold-Mariano (HAC) otherwise. Clark-West exists for squared error only, so nested vol pairs are decided on scaled MSE, others on QLIKE. Measured false-positive rate (40 simulated nulls each): about 10% GARCH to GJR, 20% EWMA to GARCH, 2.5-5% direction; treat a borderline vol pass as weak.
+- 2026-12-22 Phase 5A.2: GARCH beats a 20-day rolling std even on constant volatility (30 of 30 simulations), correctly: 20 days is a noisy estimate of a constant. The "GARCH adds nothing" known answer is therefore tested against a constant-variance model.
+- 2026-12-22 Phase 5A.2: statsmodels compare_f_test ignores a HAC covariance (it only warns): 27% false positives at 5% on autocorrelated data, against 6.8% for wald_test. The 5B incremental-signal screen uses wald_test.
+- 2026-12-22 Phase 5A.2 (owner): the official forecast ledger starts only on Cloud Run with no impersonation. kst-governance drains, resolves and scores; svc-ingest ingests; a new forecaster account may only publish to its own forecast topic and read the forward data. Until then only an uncounted local rehearsal runs.
+- 2026-12-22 Phase 5A.2: garch_vol and expected_range spec indicators use parameters refitted on trailing data, never the frozen forward ones. The embargo is 21 sessions for the range and 63 for GARCH (a shock's weight is then about 15% at 0.97 persistence; its parameters look back up to 1000 sessions).
+- 2026-12-22 Phase 5B literature sources: only arXiv's API may be automated (its terms were read). SSRN, AQR, Man, Two Sigma and Quantpedia are manual reading only (docs/DATA_SOURCES.md).
 
 ## Open follow-ups
 
@@ -198,12 +208,15 @@ describes the `local` backend used by tests. Earlier "Phase 5" means 5A/5B.
 - F08 [Phase 3C follow-up] Make budget counters tamper-proof: today the orchestrator SA can rewrite them (same DB as its reservations); tampering is only detectable from audit entries. Options: move counters to a governance-owned store behind a reserve API, or reconcile counters against the audit log and alert on drift.
 - F41 [Phase 5A.1, owner] Accept or reject the terms checks for Treasury, BLS, Board H.15 and the Philadelphia Fed vintages; choose a dollar-index source (docs/DATA_SOURCES.md).
 - F42 [Later] Find a licensed implied-vol source; VIX/VXN are parked (Cboe terms) and H-001 v2 is blocked.
+- F43 [Phase 5A.2] Cloud Run step: Terraform for the forecaster account, forecast topic and subscription, forward-data bucket, three jobs and a scheduler; the global kill switch must stop the forecast job; Slack posting. Owner runs it.
+- F44 [Phase 5A.2] The same-day SIP pull 20 minutes after the close has been tested only against a fake Alpaca. Confirm on the first real run.
+- F45 [Phase 4/5B] garch_vol needs 500 sessions of history, but the holdout run gets none from before the holdout (about 375 sessions), so a garch_vol strategy would never trade there. Decide on warm-up before such a spec is proposed.
 
 ### Phase 5B (strategy research agents)
 
 - F09 [Phase 5B] The research CLI and run_trial still use governance_registry(); with the gcs config they refuse. Wire them to publish submissions as the research SA (no local backtests).
 - F10 [Phase 5 follow-up, owner 2026-12-21] PBO replay cost and blast radius: cache variant replays keyed by spec hash + data hash + code (git) hash so each evaluation does not re-run the whole family; a spec that cannot be replayed becomes a recorded failure in the replay matrix (counted against the candidate, never silently dropped), not a CANNOT_EVALUATE that blocks the whole family.
-- F11 [Phase 5B, owner decision] Forecast filters in strategy specs conflict with hard rule 4 and the Phase 4 gate requirement (docs/ANALYST_MODE.md, Open questions). Until decided, forecast-filtered strategies stay ALERT_ONLY (owner 2026-12-22; leaning: keep rule 4 strict). Decide before 5B.
+- F11 [Phase 5B, owner decision] Forecast filters in strategy specs conflict with hard rule 4 and the Phase 4 gate requirement (docs/ANALYST_MODE.md, Open questions). Until decided, forecast-filtered strategies stay ALERT_ONLY (owner 2026-12-22; leaning: keep rule 4 strict). Decide before 5B. Any strategy that uses a forecast also carries that forecast's trial count (owner 2026-12-22).
 
 ### Phase 6/7 (Command Center, ops)
 
@@ -240,7 +253,6 @@ describes the `local` backend used by tests. Earlier "Phase 5" means 5A/5B.
 
 ### Unscheduled
 
-- F36 [Data, was 4E] No tool builds holdout batch N from fresh ingest. Until then do not `download` into data/lake: it would pull holdout-period rows into the research tree.
 - F37 [Phase 3C follow-up] FakeDocStore models optimistic transactions; real Firestore Native uses pessimistic locks. Both serialize; only the smoke test exercises the real one.
 - F38 [Phase 4B+] sell_fee_bps 0.5 is a placeholder; verify against Alpaca's current fee schedule.
 - F39 [Later, owner: skipped for now, solo repo] Add a CODEOWNERS file so config/governance/, packages/kestrel_validation/ and tests/validation/ need owner review (rule 12).

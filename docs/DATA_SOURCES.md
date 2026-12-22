@@ -55,8 +55,24 @@ Checked 2026-12-22 from the pages linked. "Silent" means the pages read say noth
 [Cboe's terms](https://www.cboe.com/terms) bar storing the data without written consent.
 Nothing is ingested. H-001 v2 is blocked until a licensed implied-vol source exists.
 
+## Literature (5B scout)
+Terms checked 2026-12-22. "Manual" = a person reads it; no program may fetch it.
+- **arXiv q-fin: automated, official API only.** [API terms](https://info.arxiv.org/help/api/tou.html):
+  one request every three seconds, one connection, across all our machines; metadata is CC0.
+  [Bulk crawling is barred](https://info.arxiv.org/help/robots.html). We keep metadata, not PDFs.
+- **SSRN: manual.** Its terms page refused our fetch (403), so they were not read.
+- **AQR: manual.** [Terms](https://www.aqr.com/Terms-of-Use) are silent on automated access and
+  bar reproducing site content without consent.
+- **Man Institute: manual.** [Man Group's terms](https://www.man.com/terms-and-conditions) appear
+  to bar crawlers and scraping without permission (from a summary; confirm by reading section 6).
+- **Two Sigma: manual.** [Terms](https://www.twosigma.com/legal-disclosure/) bar robots and data
+  mining without written approval, and copying or storing site material.
+- **Quantpedia: manual, index only.** It points to papers and is never evidence itself. Terms
+  not read (404).
+- Post-publication performance is the primary evidence for every paper (HYPOTHESES.md).
+
 ## Spec use
-- Macro values become typed spec indicators (none exist yet).
+- Macro values become typed spec indicators (no macro indicator exists yet).
 
 ## Required test
 - Adding a later revision (a newer vintage) never changes any past signal.
