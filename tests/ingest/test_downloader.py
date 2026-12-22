@@ -24,6 +24,7 @@ from kestrel_ingest.query import query
 
 START, END = date(2016, 12, 28), date(2017, 1, 4)
 NOW = datetime(2017, 1, 5, 12, tzinfo=UTC)
+LATER = datetime(2017, 4, 1, tzinfo=UTC)
 
 
 def _run(fake: FakeAlpaca, root: Path, **kw: object) -> object:
@@ -179,7 +180,7 @@ def test_weekend_end_date_is_covered(fake: FakeAlpaca, tmp_path: Path) -> None:
         start=date(2017, 1, 3),
         end=date(2017, 1, 8),
         feed="sip",
-        now=lambda: NOW,
+        now=lambda: LATER,
         with_actions=False,
     )
     n = query(tmp_path, "SELECT count(*) n FROM bars_1m").to_pylist()
@@ -210,7 +211,7 @@ def test_dst_change_moves_the_utc_open(tmp_path: Path) -> None:
         start=date(2017, 3, 10),
         end=date(2017, 3, 13),
         feed="sip",
-        now=lambda: NOW,
+        now=lambda: LATER,
         with_actions=False,
     )
     t = query(
@@ -288,3 +289,16 @@ def test_quality_report_lists_closed_day_detail(fake: FakeAlpaca, tmp_path: Path
     [r] = write_reports(tmp_path, ["TLT"])
     assert list(r["downloader_closed_day_detail"]) == ["2017-01-02"]
     assert r["downloader_closed_day_detail"]["2017-01-02"]["bars"] == 540
+
+
+def test_same_day_request_stays_clear_of_the_recent_sip_window(
+    fake: FakeAlpaca, tmp_path: Path
+) -> None:
+    """The free plan refuses SIP queries touching the last 15 minutes."""
+    now = datetime(2017, 1, 4, 21, 20, tzinfo=UTC)  # 20 minutes after the close
+    run_download(fake.client(), tmp_path, symbols=["TLT"], start=END, end=END, feed="sip",
+                 now=lambda: now, with_actions=False)  # fmt: skip
+    ends = [r.url.params["end"] for r in fake.requests if r.url.path.endswith("/bars")]
+    assert set(ends) == {"2017-01-04T21:04:00Z"}
+    t = query(tmp_path, "SELECT count(*) n FROM bars_1m").to_pylist()
+    assert t == [{"n": 390}]  # the whole session is still there

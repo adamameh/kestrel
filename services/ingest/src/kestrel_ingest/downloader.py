@@ -60,6 +60,8 @@ EARLIEST: Final = date(2016, 1, 1)  # Alpaca docs: historical data "Since 2016"
 # Upper bound for estimates: Alpaca returns 04:00-20:00 ET (960 minutes) per day.
 _MAX_BARS_PER_DAY: Final = 960
 _CALENDAR_LOOKAHEAD_DAYS: Final = 14
+# The free plan refuses SIP queries touching the last 15 minutes (Alpaca docs).
+SIP_LAG: Final = timedelta(minutes=16)
 
 
 @dataclass(frozen=True)
@@ -174,6 +176,7 @@ def run_download(  # noqa: PLR0913 - keyword-only run settings
     write_sessions(root, specs)
     sessions = _session_map(specs)
     covered = (start, end)
+    latest = now().astimezone(UTC) - SIP_LAG
 
     for c in chunks:
         before = client.request_count
@@ -183,7 +186,7 @@ def run_download(  # noqa: PLR0913 - keyword-only run settings
             client,
             c.symbol,
             _local_midnight_utc(c.first),
-            _local_midnight_utc(c.last + timedelta(days=1)) - timedelta(seconds=1),
+            min(_local_midnight_utc(c.last + timedelta(days=1)) - timedelta(seconds=1), latest),
             feed=feed,
         ):
             kept, st = filter_regular_hours(page, sessions, covered, _exchange_date)
