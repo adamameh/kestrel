@@ -2,14 +2,15 @@ name: ci
 
 on:
   push:
-    branches: [main]
-  pull_request:
+    branches: ["**"]
+  schedule:
+    - cron: "0 7 * * *"  # nightly full suite, UTC (GitHub runs it on the default branch)
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.ref }}  # a push never cancels the nightly run
   cancel-in-progress: true
 
 jobs:
@@ -26,8 +27,12 @@ jobs:
         run: uv run ruff format --check .
       - name: Mypy (strict)
         run: uv run mypy
-      - name: Pytest
-        run: uv run pytest
+      - name: Pytest (fast; branches other than main)
+        if: github.event_name == 'push' && github.ref != 'refs/heads/main'
+        run: uv run pytest -m "not slow" -q
+      - name: Pytest (full; main and nightly)
+        if: github.event_name == 'schedule' || github.ref == 'refs/heads/main'
+        run: uv run pytest -q
 
   secrets:
     runs-on: ubuntu-latest

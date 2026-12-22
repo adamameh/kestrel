@@ -202,15 +202,15 @@ Push (owner, signed in with GitHub CLI: `gh auth login` via browser, then
 git push origin <branch>        # one branch, e.g. phase-3-data
 git push origin --all           # every local branch
 ```
-- CI (`.github/workflows/ci.yml`: ruff, mypy, pytest, gitleaks over full history,
-  terraform fmt/validate) runs on pushes to `main` and on pull requests. Pushing
-  a phase branch alone does not run CI; open a PR to `main` to get it.
+- CI (`.github/workflows/ci.yml`: ruff, mypy, pytest, gitleaks, terraform
+  fmt/validate) runs on every branch push with the fast tests (`-m "not slow"`). The
+  full suite runs on pushes to `main` and nightly (07:00 UTC, default branch).
 - `main` is updated by fast-forward from the finished phase branch
   (`git checkout main && git merge --ff-only phase-3-data`), then pushed.
 
 ## Tests
 While working: `uv run pytest -m "not slow" -q`. Before a commit: `uv run pytest -q`
-(about 14 minutes; CI runs everything).
+(about 14 minutes; CI runs it on `main` and nightly).
 
 ## Roll back
 - Code: revert the commit on main; CI must pass before any deploy (deploys need owner approval).
