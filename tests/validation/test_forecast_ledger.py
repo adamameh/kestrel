@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Collection
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
@@ -169,9 +170,9 @@ def test_the_lock_is_checked_again_after_the_slow_rebuild(
     w.at(D, 59.9)
     b, read = w.batch(coin, D), w.inputs
 
-    def slow(symbol: str, day: date) -> DailySeries:
+    def slow(symbol: str, day: date, excluded: Collection[date]) -> DailySeries:
         w.at(D, 61)
-        return read(symbol, day)
+        return read(symbol, day, excluded)
 
     monkeypatch.setattr(w.ledger, "_inputs", slow)
     with pytest.raises(ForecastRefused, match="late"):

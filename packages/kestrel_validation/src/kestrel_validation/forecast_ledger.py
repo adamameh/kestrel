@@ -21,7 +21,7 @@ import hashlib
 import json
 import math
 import os
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Final, Literal, Self
@@ -51,6 +51,8 @@ __all__ = [
     "Batch",
     "CheckpointRun",
     "CheckpointTest",
+    "Exclusion",
+    "ExclusionRequest",
     "FileObjects",
     "ForecastEntry",
     "ForecastIntegrityError",
@@ -61,6 +63,7 @@ __all__ = [
     "Resolution",
     "forecast_store",
     "load_alpha_plan",
+    "load_exclusions",
 ]
 
 PREFIX: Final = "forecasts/"
@@ -68,6 +71,7 @@ CHECKPOINT: Final = "ledgers/forecasts-head.json"
 ALPHA_PATH: Path = (
     Path(__file__).resolve().parents[4] / "config" / "governance" / "forecast_alpha.json"
 )
+EXCLUSIONS_PATH: Path = ALPHA_PATH.with_name("forecast_exclusions.json")
 # Always allowed in (owner): forecaster id -> its model. They count as trials too.
 REFERENCES: Final = {
     "coin_flip": "coin_flip", "base_rate": "base_rate",
@@ -98,6 +102,8 @@ class AlphaPlan(BaseModel):
     lock_minutes: int = Field(ge=1, le=60)
     approved_by: str = Field(min_length=1)
     approved_on: date
+    # Versions a NEW owner-approved plan lets in after forecasting has started.
+    added_versions: tuple[str, ...] = ()
     note: str
 
     @model_validator(mode="after")
@@ -119,7 +125,35 @@ def load_alpha_plan(path: Path | None = None) -> AlphaPlan:
         raise ForecastIntegrityError(f"forecast alpha plan unusable at {path}: {exc}") from exc
 
 
+class ExclusionRequest(BaseModel):
+    """The owner's approval to drop one symbol's session because its data is broken."""
+
+    model_config = _FROZEN
+    symbol: str = Field(min_length=1)
+    session: date
+    approved_by: str = Field(min_length=1)
+    approved_on: date
+
+
+class _ExclusionFile(BaseModel):
+    model_config = _FROZEN
+    rule: str
+    exclusions: tuple[ExclusionRequest, ...]
+
+
+def load_exclusions(path: Path | None = None) -> tuple[ExclusionRequest, ...]:
+    path = path or EXCLUSIONS_PATH
+    try:
+        return _ExclusionFile.model_validate_json(path.read_text()).exclusions
+    except (OSError, ValidationError) as exc:
+        raise ForecastIntegrityError(f"exclusion list unusable at {path}: {exc}") from exc
+
+
 # ------------------------------------------------------------------ bodies
+class Exclusion(ExclusionRequest):
+    fault: str  # found by governance with the fixed rule, never the requester's claim
+
+
 class LadderRun(BaseModel):
     model_config = _FROZEN
     report: dict[str, JsonValue]
@@ -199,10 +233,10 @@ class CheckpointRun(BaseModel):
     tests: tuple[CheckpointTest, ...] = Field(min_length=1)
 
 
-Kind = Literal["ladder", "version", "batch", "resolution", "checkpoint"]
+Kind = Literal["ladder", "version", "batch", "resolution", "checkpoint", "exclusion"]
 _BODY: Final[dict[str, type[BaseModel]]] = {
     "ladder": LadderRun, "version": FrozenForecaster, "batch": Batch, "resolution": Resolution,
-    "checkpoint": CheckpointRun,
+    "checkpoint": CheckpointRun, "exclusion": Exclusion,
 }  # fmt: skip
 
 
@@ -271,7 +305,9 @@ def forecast_store(objects: Objects) -> ObjectChainStore[ForecastEntry]:
 
 
 # ------------------------------------------------------------------ ledger
-Inputs = Callable[[str, date], DailySeries]  # governance's own rebuild
+# Governance's own rebuild: (symbol, last session, excluded sessions of that symbol).
+Inputs = Callable[[str, date, Collection[date]], DailySeries]
+Fault = Callable[[str, date], str | None]  # the fixed data-fault rule
 Check = Callable[[Sequence[ForecastEntry], datetime], None]
 
 
@@ -285,13 +321,14 @@ class ForecastLedger:
         audit: AuditLog,
         calendar: MarketCalendar,
         inputs: Inputs,
+        fault: Fault,
         plan: AlphaPlan,
         vol_cut: dict[str, float],
         approved: Callable[[str], bool],
     ) -> None:
         """``approved(version)``: is this exact version one the owner reviewed in git?"""
         self._store, self._anchor, self._clock = store, anchor, clock
-        self._audit, self._cal, self._inputs = audit, calendar, inputs
+        self._audit, self._cal, self._inputs, self._fault = audit, calendar, inputs, fault
         self.plan, self.vol_cut, self._approved = plan, dict(vol_cut), approved
 
     # ------------------------------------------------------------- reading
@@ -314,6 +351,23 @@ class ForecastLedger:
     def resolutions(self) -> dict[date, Resolution]:
         rs = [Resolution.model_validate(e.body) for e in self.entries() if e.kind == "resolution"]
         return {r.session: r for r in rs}
+
+    def excluded(self, symbol: str) -> frozenset[date]:
+        return _excluded(self.entries()).get(symbol, frozenset())
+
+    def exclusions(self) -> list[Exclusion]:
+        return [Exclusion.model_validate(e.body) for e in self.entries() if e.kind == "exclusion"]
+
+    def void(self) -> set[tuple[str, date]]:
+        """(symbol, target session) pairs that can never be scored: an excluded session,
+        and the one after it, whose return would start from the excluded close."""
+        out = set()
+        for x in self.exclusions():
+            s = self._cal.session_on(x.session)
+            if s is None:
+                raise ForecastIntegrityError(f"excluded {x.session} is not a session")
+            out |= {(x.symbol, x.session), (x.symbol, self.next_session(s).day)}
+        return out
 
     def checkpoint_runs(self) -> list[CheckpointRun]:
         return _checkpoint_runs(self.entries())
@@ -368,6 +422,9 @@ class ForecastLedger:
         def check(cur: Sequence[ForecastEntry], _now: datetime) -> None:
             if f.version in _versions(cur):
                 raise ForecastRefused("this version is already registered")
+            if f.version not in self.plan.added_versions and any(e.kind == "batch" for e in cur):
+                raise ForecastRefused("forecasting has started: a new forecaster needs a new "
+                                      "owner-approved alpha plan")  # fmt: skip
             if not self._approved(f.version):
                 raise ForecastRefused("not one of the owner-reviewed frozen versions")
             sealed = load_policy().holdout_start
@@ -418,7 +475,7 @@ class ForecastLedger:
         if set(b.values) != set(f.fits) or any(set(v) != set(f.targets) for v in b.values.values()):
             raise ForecastRefused("a batch must cover every registered symbol and target")
         for sym, claimed in b.inputs_hash.items():
-            series = self._inputs(sym, b.data_session)
+            series = self._inputs(sym, b.data_session, _excluded(cur).get(sym, ()))
             if series.data_hash() != claimed:
                 raise ForecastRefused(f"{sym}: inputs_hash differs from governance's inputs")
             # The numbers must be the registered model's own. Anything else is another,
@@ -437,13 +494,38 @@ class ForecastLedger:
             raise ForecastIntegrityError("calendar disagrees with itself")
         return nxt
 
+    def final_at(self, s: Session) -> datetime:
+        """Outcomes wait one more session (owner), so a late dividend or bar is in."""
+        return self.next_session(s).close_utc
+
+    def exclude(self, *, actor: str, request: ExclusionRequest) -> ForecastEntry:
+        """Drop a session with an objective data fault, before it is scored. Its forecasts
+        stay in the ledger and count as missing."""
+        r = request
+        fault = self._fault(r.symbol, r.session)
+        body = Exclusion(**r.model_dump(), fault=fault or "none")
+
+        def check(cur: Sequence[ForecastEntry], now: datetime) -> None:
+            s = self._cal.session_on(r.session)
+            if s is None or now < self.final_at(s):
+                raise ForecastRefused("too early: the data may still arrive")
+            if fault is None:
+                raise ForecastRefused("no data fault by the fixed rule")
+            day = r.session.isoformat()
+            if any(e.kind == "resolution" and e.body["session"] == day for e in cur):
+                raise ForecastRefused("that session is already scored")
+            if r.session in _excluded(cur).get(r.symbol, ()):
+                raise ForecastRefused("already excluded")
+
+        return self._append(actor, "exclusion", body, check)
+
     def resolve(self, *, actor: str, resolution: Resolution) -> ForecastEntry:
         r = resolution
 
         def check(cur: Sequence[ForecastEntry], now: datetime) -> None:
             s = self._cal.session_on(r.session)
-            if s is None or now < s.close_utc:
-                raise ForecastRefused("the session has not closed")
+            if s is None or now < self.final_at(s):
+                raise ForecastRefused("not final: the next session has not closed")
             day = r.session.isoformat()
             if any(e.kind == "resolution" and e.body["session"] == day for e in cur):
                 raise ForecastRefused("already resolved")
@@ -461,6 +543,15 @@ class ForecastLedger:
                 raise ForecastRefused("this checkpoint was already tested")
 
         return self._append(actor, "checkpoint", run, check)
+
+
+def _excluded(entries: Sequence[ForecastEntry]) -> dict[str, frozenset[date]]:
+    out: dict[str, set[date]] = {}
+    for e in entries:
+        if e.kind == "exclusion":
+            x = Exclusion.model_validate(e.body)
+            out.setdefault(x.symbol, set()).add(x.session)
+    return {k: frozenset(v) for k, v in out.items()}
 
 
 def _checkpoint_runs(entries: Sequence[ForecastEntry]) -> list[CheckpointRun]:

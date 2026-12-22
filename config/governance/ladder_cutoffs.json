@@ -1,0 +1,69 @@
+{
+  "window": 1000,
+  "refit": 21,
+  "sessions": 2377,
+  "symbols": 4,
+  "pairs": [
+    {
+      "small": "ewma",
+      "large": "garch11",
+      "reps": 250,
+      "margin_se": 1.0,
+      "t_05": 2.2296244738791238,
+      "t_025": 2.8827238414151086,
+      "raw_false_pass": 0.08,
+      "false_pass": 0.024
+    },
+    {
+      "small": "ewma",
+      "large": "gjr_garch",
+      "reps": 250,
+      "margin_se": 1.0,
+      "t_05": 2.1179037962145695,
+      "t_025": 2.5917366607538788,
+      "raw_false_pass": 0.06,
+      "false_pass": 0.036
+    },
+    {
+      "small": "coin_flip",
+      "large": "base_rate",
+      "reps": 250,
+      "margin_se": 1.0,
+      "t_05": 1.7138620975378973,
+      "t_025": 2.0008001416597256,
+      "raw_false_pass": 0.04,
+      "false_pass": 0.032
+    },
+    {
+      "small": "coin_flip",
+      "large": "momentum",
+      "reps": 250,
+      "margin_se": 1.0,
+      "t_05": 1.8776037205717757,
+      "t_025": 2.231935407112133,
+      "raw_false_pass": 0.036,
+      "false_pass": 0.02
+    },
+    {
+      "small": "base_rate",
+      "large": "momentum",
+      "reps": 250,
+      "margin_se": 1.0,
+      "t_05": 1.447714297601459,
+      "t_025": 2.1717279488046803,
+      "raw_false_pass": 0.028,
+      "false_pass": 0.028
+    },
+    {
+      "small": "garch11",
+      "large": "gjr_garch",
+      "reps": 500,
+      "margin_se": 2.0,
+      "t_05": 2.071015822624123,
+      "t_025": 2.443305753241552,
+      "raw_false_pass": 0.084,
+      "false_pass": 0.04
+    }
+  ],
+  "note": "Clark-West cutoffs for the model ladder (owner's method, 2026-12-22): simulated true nulls with the ladder's own shape; false_pass is measured on fresh simulations. Written by kestrel_validation.ladder_calibration; do not edit by hand."
+}

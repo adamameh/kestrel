@@ -11,6 +11,7 @@ import pytest
 from scripts import forecast_job as job
 from tests.ingest.fakes import FakeAlpaca
 from tests.validation.forecast_world import past
+from tests.validation.ladder_world import cutoffs
 
 from kestrel_core.clock import FakeClock
 from kestrel_lake import forward
@@ -30,8 +31,10 @@ def clock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakeClock:
     out = tmp_path / OUT_DIR
     out.mkdir(parents=True)
     hashes = {s.symbol: s.data_hash() for s in series}
+    cut = cutoffs(1000, 21, 2377, 4)
+    monkeypatch.setattr(job, "load_cutoffs", lambda: cut)
     for kind in ("variance", "prob_up"):
-        body = {"steps": [], "data_hashes": hashes}
+        body = {"steps": [], "data_hashes": hashes, "cutoffs": cut.sha256()}
         (out / f"ladder-{kind}-20261222T000000Z.json").write_text(json.dumps(body))
     monkeypatch.setenv("KESTREL_MODE", "paper")
     monkeypatch.setenv("KESTREL_GCP_PROJECT_ID", "test-project")
@@ -62,6 +65,10 @@ def test_freeze_init_run(clock: FakeClock, capsys: pytest.CaptureFixture[str]) -
     assert "h001_band is warming up (1 of 20 sessions)" in out
 
     clock.set(datetime(2026, 12, 23, 21, 25, tzinfo=UTC))
+    assert job.main(["run"]) == 0
+    out = capsys.readouterr().out
+    assert "resolved []" in out  # final one session later
+    clock.set(datetime(2026, 12, 24, 21, 25, tzinfo=UTC))
     assert job.main(["run"]) == 0
     out = capsys.readouterr().out
     assert "resolved ['2026-12-23']" in out

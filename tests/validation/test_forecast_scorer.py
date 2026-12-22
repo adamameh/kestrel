@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from datetime import UTC, date, datetime, timedelta
 
 import numpy as np
 import pytest
 from tests.validation.forecast_world import CUT, DAYS, SYMS, World, forecaster, series
 
+from kestrel_models.base import DailySeries
 from kestrel_models.forecaster import FrozenForecaster, Target, band_variance
 from kestrel_validation.forecast_ledger import (
     AlphaPlan,
@@ -46,14 +47,16 @@ def test_resolution_waits_for_the_close_and_counts_missing_data() -> None:
     for d in DAYS[:3]:
         w.at(d, 5)
         w.ledger.submit(actor="t", batch=w.batch(f, d))
+    w.clock.set(w.close(DAYS[2]) - timedelta(seconds=1))
+    assert resolve_due(w.ledger, w.cal, w.inputs, w.clock.now(), actor="t") == ([], {})
     w.broken.add(DAYS[2])
-    w.clock.set(w.close(DAYS[3]) - timedelta(seconds=1))
+    w.clock.set(w.close(DAYS[4]) - timedelta(seconds=1))  # DAYS[3] is closed, not final
     done, pending = resolve_due(w.ledger, w.cal, w.inputs, w.clock.now(), actor="t")
     assert (done, list(pending)) == ([DAYS[1]], [DAYS[2]])
     (s,) = score(w.ledger)
     assert (s.days, s.unresolved) == (1, 2)
     w.broken.clear()
-    w.at(DAYS[3], 0)
+    w.at(DAYS[4], 0)
     done, pending = resolve_due(w.ledger, w.cal, w.inputs, w.clock.now(), actor="t")
     assert (done, pending) == ([DAYS[2], DAYS[3]], {})
     assert resolve_due(w.ledger, w.cal, w.inputs, w.clock.now(), actor="t") == ([], {})
@@ -108,6 +111,9 @@ class Record(ForecastLedger):
 
     def checkpoint_runs(self) -> list[CheckpointRun]:
         return []
+
+    def void(self) -> set[tuple[str, date]]:
+        return set()
 
     def trial_count(self) -> int:
         return len(self._fs) + self._extra
@@ -218,7 +224,9 @@ def test_a_checkpoint_is_written_once_and_later_trials_cannot_change_it() -> Non
     (run,) = w.ledger.checkpoint_runs()
     assert (run.days, run.trials, run.tests[0].p) == (30, 2, c.result.p)
     assert (run.tests[0].first_day, run.tests[0].last_day) == (DAYS[1], DAYS[30])
-    w.ledger.register(actor="t", forecaster=forecaster("rolling_std", "rolling_std", "rv"))
+    extra = forecaster("rolling_std", "rolling_std", "rv")
+    w.ledger.plan = w.ledger.plan.model_copy(update={"added_versions": (extra.version,)})
+    w.ledger.register(actor="t", forecaster=extra)
     assert record_checkpoints(w.ledger, actor="t") == []
     assert w.ledger.checkpoint_runs() == [run]
     again = run.model_copy(update={"trials": 3})
@@ -234,12 +242,16 @@ def test_a_checkpoint_waits_for_an_earlier_unresolved_session() -> None:
     w = World()
     _short_plan(w)
     _live(w, 31)
-    w.broken.add(DAYS[5])
-    w.at(DAYS[31], 5)
-    resolve_due(w.ledger, w.cal, w.inputs, w.clock.now(), actor="t")
+    w.at(DAYS[32], 5)
+
+    def late_day(symbol: str, day: date, excluded: Collection[date]) -> DailySeries:
+        if day == DAYS[5]:
+            raise OSError("not there yet")
+        return w.inputs(symbol, day, excluded)
+
+    resolve_due(w.ledger, w.cal, late_day, w.clock.now(), actor="t")
     assert len(w.ledger.resolutions()) == 30  # enough days, but the wrong ones
     assert record_checkpoints(w.ledger, actor="t") == []
-    w.broken.clear()
     resolve_due(w.ledger, w.cal, w.inputs, w.clock.now(), actor="t")
     (c,) = record_checkpoints(w.ledger, actor="t")
     assert c.last_day == DAYS[30]

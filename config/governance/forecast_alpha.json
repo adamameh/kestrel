@@ -7,5 +7,6 @@
   "lock_minutes": 60,
   "approved_by": "adam",
   "approved_on": "2026-12-22",
-  "note": "Forecast significance plan (Phase 5A.2, owner). Resolved days per forecaster version; total alpha 0.05, most of it kept for day 250. No test runs at any other day count. Testing after day 250 needs a new plan approved by the owner. lock_minutes: a forecast must be in the ledger this many minutes after the regular-session close."
+  "added_versions": [],
+  "note": "Forecast significance plan (Phase 5A.2, owner). Resolved days per forecaster version; total alpha 0.05, most of it kept for day 250. No test runs at any other day count. Testing after day 250 needs a new plan approved by the owner. lock_minutes: a forecast must be in the ledger this many minutes after the regular-session close. added_versions: no forecaster may be registered once forecasting has started, unless a new plan approved by the owner lists its exact version here."
 }

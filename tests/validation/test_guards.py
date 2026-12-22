@@ -266,3 +266,11 @@ def test_only_the_robustness_path_writes_evidence_or_claims_a_parent() -> None:
             assert "record_robustness" not in used, _rel(p)
         if p not in writers | {PROMOTION}:
             assert "perturbation_of" not in used, _rel(p)
+
+
+def test_only_the_holdout_run_warms_up_on_earlier_bars() -> None:
+    """Owner (F45): research trials get no warm-up bars, so they stay reproducible."""
+    allowed = {PROMOTION, HARNESS, BACKTESTER / "engine.py"}
+    for p in _files():
+        if p not in allowed:
+            assert "warmup_1m" not in _names(p)[2], _rel(p)

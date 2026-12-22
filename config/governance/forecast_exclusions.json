@@ -1,0 +1,4 @@
+{
+  "rule": "Owner, 2026-12-22. Only objective data faults by the fixed rule in kestrel_models.daily.session_fault (under 85% of minutes, first or last minute missing, bars outside the session, duplicated or corrupt). Each entry needs approved_by and approved_on, and is accepted only before that session is scored. Excluded forecasts count as missing and are never deleted. Entry: {symbol, session, approved_by, approved_on}.",
+  "exclusions": []
+}

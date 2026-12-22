@@ -184,7 +184,8 @@ describes the `local` backend used by tests. Earlier "Phase 5" means 5A/5B.
 - 2026-12-22 Phase 5A.2 (owner): forecasts are close-to-close, cutoff = regular-session close, locked at close + 60 minutes on governance's clock; governance rebuilds the inputs and compares inputs_hash.
 - 2026-12-22 Phase 5A.2 (owner): forecast trials have their own counter (every registered version x target, for good). A forecast used by any strategy later brings its forecast trial count with it (F11).
 - 2026-12-22 Phase 5A.2 (owner): significance only at 60/120/250 resolved days, alpha 0.005/0.015/0.03 (config/governance/forecast_alpha.json), Holm over every registered trial. Testing after day 250 needs a new owner-approved plan.
-- 2026-12-22 Phase 5A.2 (owner): ladder pass = one-sided p < 0.05 pooled over symbols; Clark-West for nested pairs, Diebold-Mariano (HAC) otherwise. Clark-West exists for squared error only, so nested vol pairs are decided on scaled MSE, others on QLIKE. Measured false-positive rate (40 simulated nulls each): about 10% GARCH to GJR, 20% EWMA to GARCH, 2.5-5% direction; treat a borderline vol pass as weak.
+- 2026-12-22 Phase 5A.2 (owner): ladder pass = one-sided p < 0.05 pooled over symbols; Clark-West for nested pairs, Diebold-Mariano (HAC) otherwise. Clark-West exists for squared error only, so nested vol pairs are decided on scaled MSE, others on QLIKE. The cutoffs are calibrated (next line).
+- 2026-12-22 Phase 5A.2 (owner): Clark-West cutoffs come from simulated nulls with the ladder's shape (config/governance/ladder_cutoffs.json); a pass needs both the calibrated cutoff and raw p < 0.05, and `freeze` rechecks it. False-pass rate on fresh simulations, worst scenario: EWMA to GARCH 2.4%, EWMA to GJR 3.6%, GARCH to GJR 4.0%, coin flip to base rate 3.2%, coin flip to momentum 2.0%, base rate to momentum 2.8% (each about +/-1 to 1.5 points). GARCH to GJR first measured 6.4% (250 runs, one-standard-error margin), so that pair alone was redone once with a rule fixed beforehand: 500 runs, two standard errors, new seeds. The rates hold for the simulated worlds (GARCH-type volatility, correlation 0.3), not for every possible market.
 - 2026-12-22 Phase 5A.2: GARCH beats a 20-day rolling std even on constant volatility (30 of 30 simulations), correctly: 20 days is a noisy estimate of a constant. The "GARCH adds nothing" known answer is therefore tested against a constant-variance model.
 - 2026-12-22 Phase 5A.2: statsmodels compare_f_test ignores a HAC covariance (it only warns): 27% false positives at 5% on autocorrelated data, against 6.8% for wald_test. The 5B incremental-signal screen uses wald_test.
 - 2026-12-22 Phase 5A.2 (owner): the official forecast ledger starts only on Cloud Run with no impersonation. kst-governance drains, resolves and scores; svc-ingest ingests; a new forecaster account may only publish to its own forecast topic and read the forward data. Until then only an uncounted local rehearsal runs.
@@ -194,6 +195,11 @@ describes the `local` backend used by tests. Earlier "Phase 5" means 5A/5B.
 - 2026-12-22 Phase 5A.2 review fixes: a session needs its first and last minute and 85% of its minutes. In 2016-2024 every session of the four ETFs has both edges; 90% would have refused 2016-02-22 (47-minute gap in QQQ and TLT) and stopped the ladder.
 - 2026-12-22 Phase 5A.2 review fixes: each checkpoint verdict is a ledger entry, written once and never recomputed; a test waits while an earlier forecast session is unresolved. Tests reaching a checkpoint together share Holm over all trials registered by then.
 - 2026-12-22 Phase 5A.2 review fixes: corporate actions are requested 45 days past the end and kept by ex_date, because Alpaca's filter date is unknown.
+- 2026-12-22 Phase 5A.2 (owner): forecast outcomes are final one session later (the next close), not the same evening. Closes F49.
+- 2026-12-22 Phase 5A.2 (owner): once forecasting has started no forecaster may be registered, unless a new owner-approved alpha plan lists its exact version (`added_versions`). Closes F46.
+- 2026-12-22 Phase 5A.2 (owner): exclusion list for objective data faults only (`session_fault`: which bars exist, never prices), re-checked by governance, recorded with the owner's approval before the session is scored. Excluded forecasts count as missing, never deleted. The session after an excluded one is lost too (its return needs the broken close). Closes F48.
+- 2026-12-22 Phase 5A.2 (owner): in a holdout run, indicators warm up on research-lake bars dated before holdout_start (earlier and less sealed, so no leak), read without a holdout grant. Every indicator, not only garch_vol. A missing session is never bridged. Forward forecasts read only the forward lane and never warm up on holdout or research bars. Closes F45.
+- 2026-12-22 Phase 5A.2: the ladder reads only data/lake before 2025-06-18: sealed reader, no import of the forward lane or holdout grants (tests), and it refuses to start if data/lake holds any sealed row.
 
 ## Open follow-ups
 
@@ -214,11 +220,7 @@ describes the `local` backend used by tests. Earlier "Phase 5" means 5A/5B.
 - F42 [Later] Find a licensed implied-vol source; VIX/VXN are parked (Cboe terms) and H-001 v2 is blocked.
 - F43 [Phase 5A.2] Cloud Run step: Terraform for the forecaster account, forecast topic and subscription, forward-data bucket, three jobs and a scheduler; the global kill switch must stop the forecast job; Slack posting. Owner runs it.
 - F44 [Phase 5A.2] The same-day SIP pull 20 minutes after the close has been tested only against a fake Alpaca. Confirm on the first real run.
-- F45 [Phase 4/5B] garch_vol needs 500 sessions of history, but the holdout run gets none from before the holdout (about 375 sessions), so a garch_vol strategy would never trade there. Decide on warm-up before such a spec is proposed.
-- F46 [Phase 5A.2, owner] Versions registered later than others reach checkpoints separately. With a fixed trial count the total error stays within alpha; if many are added later it can exceed it. Decide a rule before adding forecasters after the first batch.
 - F47 [Phase 5A.2] A crash between a ledger entry and its checkpoint closes the forecast ledger (by design). An owner-run repair command is needed before the official ledger starts.
-- F48 [Phase 5A.2, owner] One permanently broken session (under 85% of its minutes, or no close) stops that symbol's forward lane for good. Needs an owner-approved, recorded exclusion list.
-- F49 [Phase 5A.2, owner] Outcomes are final about 20 minutes after the close. A dividend Alpaca publishes only later would leave a wrong outcome. Option: resolve one session later.
 
 ### Phase 5B (strategy research agents)
 

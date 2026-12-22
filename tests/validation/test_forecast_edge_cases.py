@@ -8,6 +8,7 @@ from datetime import date, datetime, timedelta
 import numpy as np
 import pytest
 from tests.validation.forecast_world import DAYS, SYMS, World, forecaster
+from tests.validation.ladder_world import cutoffs
 from tests.validation.test_forecast_scorer import CAND, COIN, Record
 
 from kestrel_models import DailySeries
@@ -111,10 +112,10 @@ def test_a_resolution_needs_the_close_and_is_written_once() -> None:
     w = World()
     out = Outcome(ret=0.1, rv=1.0, up=True, inside_1=None, inside_165=None)
     first = Resolution(session=D, outcomes={SYMS[0]: out}, data_hash={})
-    w.clock.set(w.close(D) - timedelta(seconds=1))
-    with pytest.raises(ForecastRefused, match="not closed"):
+    w.clock.set(w.close(DAYS[1]) - timedelta(seconds=1))  # one more session (owner)
+    with pytest.raises(ForecastRefused, match="not final"):
         w.ledger.resolve(actor="t", resolution=first)
-    w.at(D, 0)
+    w.at(DAYS[1], 0)
     w.ledger.resolve(actor="t", resolution=first)
     flipped = first.model_copy(update={"outcomes": {SYMS[0]: out.model_copy(update={"up": False})}})
     with pytest.raises(ForecastRefused, match="already resolved"):
@@ -177,7 +178,8 @@ def _judge(
 
     monkeypatch.setattr(ladder, "diebold_mariano", dm)
     monkeypatch.setattr(ladder, "clark_west", cw)
-    return ladder.judge(rungs, walks, series, window=30), compared
+    cut = cutoffs(30, ladder.REFIT, 60, len(SYMS), t_05=-9, t_025=-9)  # p alone decides
+    return ladder.judge(rungs, walks, series, window=30, cutoffs=cut), compared
 
 
 TWO = (("rolling_std",), ("gjr_garch", "egarch"))

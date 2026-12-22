@@ -28,8 +28,27 @@ run the ladder on real data. Trading is paper only. Nothing is deployed and noth
   against a fake Alpaca.
 - NOT tested: the ladder on real data, a real same-day download, Pub/Sub transport for
   forecasts, anything on Cloud Run.
-- Risks: direction edges may need years to prove (a true 60% forecaster often fails at day 250);
-  Clark-West passes too easily for vol; band and vol forecasts start around late January 2027.
+- Risks: band and vol forecasts start around late January 2027; the forward test finds only
+  large edges (next table). "Not proven" at day 250 does not mean "no edge".
+
+### What the forward test can detect
+Smallest true improvement found 80% of the time (`python -m kestrel_validation.forecast_power`).
+Alpha is split over the registered trials: 6 = the four references only (best case), 27 =
+every ladder model registered as well.
+
+| Trials | Days | Alpha per test | Hit rate | Brier gain | QLIKE gain |
+|---|---|---|---|---|---|
+| 6 | 60 | 0.00083 | 73.7% to 86.6% | 0.056 to 0.134 | 0.115 (41%) |
+| 6 | 120 | 0.00250 | 66.0% to 78.0% | 0.026 to 0.079 | 0.072 (26%) |
+| 6 | 250 | 0.00500 | 60.6% to 70.0% | 0.011 to 0.040 | 0.047 (17%) |
+| 27 | 60 | 0.00019 | 75.7% to 88.4% | 0.066 to 0.148 | 0.128 (46%) |
+| 27 | 120 | 0.00056 | 67.9% to 80.4% | 0.032 to 0.093 | 0.082 (29%) |
+| 27 | 250 | 0.00111 | 62.1% to 72.3% | 0.015 to 0.050 | 0.053 (19%) |
+
+- Hit rate and Brier: against the coin flip. The low end assumes the four symbols are
+  independent bets, the high end that they all move together; the truth is in between.
+- QLIKE: against the rolling std, share of its loss in brackets. The day-to-day noise comes
+  from simulated GARCH data, so treat it as approximate.
 
 ## Data constraints
 - Alpaca free plan: live websocket limited to 30 symbols, real-time is IEX only.
@@ -42,8 +61,7 @@ run the ladder on real data. Trading is paper only. Nothing is deployed and noth
   F04 steps 7-9.
 - **5A:** F05 real LLM client and real cost; F06 per-agent SA at runtime; F07 persist run
   state; F08 tamper-proof budgets; F41 publisher terms (5A.1); F42 licensed IV source; F43
-  Cloud Run forecast job; F44 first real same-day pull; F45 garch_vol warm-up in the holdout;
-  F46-F49 late-registered trials, ledger repair, broken sessions, late dividends.
+  Cloud Run forecast job; F44 first real same-day pull; F47 ledger repair command.
 - **5B:** F09 research submits via Pub/Sub; F10 PBO replay cache; F11 forecast filters vs
   rule 4 (owner decision).
 - **6/7:** F12 approver identity; F13 approval view; F14 alerts audit grant; F15 where the

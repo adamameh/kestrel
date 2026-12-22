@@ -19,7 +19,9 @@ from typing import Any, Final
 from kestrel_models import MODELS, DailySeries
 from kestrel_models.forecaster import FrozenForecaster, Target, freeze
 from kestrel_validation.forecast_ledger import ForecastIntegrityError
-from kestrel_validation.ladder import WINDOW
+from kestrel_validation.forecast_stats import TestResult
+from kestrel_validation.ladder import ALPHA, NESTED, WINDOW
+from kestrel_validation.ladder_calibration import LadderCutoffs, calibrated_p
 from kestrel_validation.stats import quantile
 
 __all__ = ["freeze_all", "load_cuts", "load_forecasters", "passed_models", "write_frozen"]
@@ -27,8 +29,26 @@ __all__ = ["freeze_all", "load_cuts", "load_forecasters", "passed_models", "writ
 VOL: Final[tuple[Target, ...]] = ("inside_1", "inside_165", "vol_high", "rv")
 
 
-def passed_models(reports: Sequence[dict[str, Any]]) -> list[str]:
-    return sorted({s["challenger"] for r in reports for s in r["steps"] if s["passed"] is True})
+def passed_models(reports: Sequence[dict[str, Any]], cutoffs: LadderCutoffs) -> list[str]:
+    """Ladder winners, only from reports judged with exactly these calibrated cutoffs.
+    Every Clark-West pass is checked again here."""
+    out = set()
+    for r in reports:
+        if r.get("cutoffs") != cutoffs.sha256():
+            raise ForecastIntegrityError(
+                "a ladder report used other pass cutoffs: run the ladder again")  # fmt: skip
+        for s in r["steps"]:
+            if s["passed"] is not True:
+                continue
+            test = s["decided_by"]
+            if (s["incumbent"], s["challenger"]) in NESTED and (
+                test["test"] != "clark_west"
+                or calibrated_p(TestResult(**test), cutoffs.pair(s["incumbent"], s["challenger"]))
+                > ALPHA
+            ):
+                raise ForecastIntegrityError(f"{s['challenger']} is under the calibrated cutoff")
+            out.add(str(s["challenger"]))
+    return sorted(out)
 
 
 def freeze_all(

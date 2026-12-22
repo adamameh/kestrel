@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 
@@ -12,7 +12,7 @@ import numpy as np
 from kestrel_core.audit import InMemoryAuditLog
 from kestrel_core.clock import FakeClock
 from kestrel_core.market_calendar import MarketCalendar, SessionSpec, StaticCalendarSource
-from kestrel_models import DailySeries
+from kestrel_models import DailySeries, FitError
 from kestrel_models.forecaster import FrozenForecaster, Target, freeze
 from kestrel_validation.chain_store import CheckpointAnchor, MemoryObjects
 from kestrel_validation.forecast_ledger import (
@@ -68,14 +68,21 @@ class World:
         return ForecastLedger(
             forecast_store(self.objects), anchor=CheckpointAnchor(self.objects, "head.json"),
             clock=self.clock, audit=self.audit, calendar=self.cal, inputs=self.inputs,
+            fault=lambda _s, d: "0 of 390 minutes present" if d in self.broken else None,
             plan=load_alpha_plan(), vol_cut=CUT,
             approved=self.is_approved,
         )  # fmt: skip
 
-    def inputs(self, symbol: str, day: date) -> DailySeries:
-        if day in self.broken:
+    def inputs(self, symbol: str, day: date, excluded: Collection[date] = ()) -> DailySeries:
+        days = [d for d in DAYS if d <= day]
+        if (set(days) - set(excluded)) & self.broken:
             raise OSError("no data")
-        return series(symbol, [d for d in DAYS if d <= day])
+        lost = set(excluded) | {DAYS[DAYS.index(d) + 1] for d in excluded}
+        if day in lost:
+            raise FitError("excluded")
+        x = series(symbol, days)
+        keep = [i for i, d in enumerate(days) if d not in lost]
+        return DailySeries(symbol, *(tuple(v[i] for i in keep) for v in (x.days, x.ret, x.rv)))  # type: ignore[arg-type]
 
     def close(self, day: date) -> datetime:
         s = self.cal.session_on(day)

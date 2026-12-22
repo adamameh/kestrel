@@ -393,6 +393,30 @@ def _session_days(calendar: MarketCalendar, timeline: Mapping[date, Sequence[Bar
     return out
 
 
+def _seed(  # noqa: PLR0913, PLR0917 - internal step of run_backtest
+    engines: Mapping[str, SignalEngine], warm: Mapping[str, Sequence[Bar]],
+    sessions: Mapping[date, SessionInfo], calendar: MarketCalendar, first: date, minutes: int,
+) -> set[str]:  # fmt: skip
+    """Fill each engine's history with the unbroken run of sessions just before ``first``
+    (a missing session is never bridged). Returns the symbols that got any."""
+    out = set()
+    for sym, bars in warm.items():
+        have = {b.day for b in bars}
+        d, keep = first - timedelta(days=1), set()
+        while have and d >= min(have):
+            if calendar.session_on(d) is not None:
+                if d not in have:
+                    break
+                keep.add(d)
+            d -= timedelta(days=1)
+        bounds = [(sessions[k].open_utc, sessions[k].close_utc) for k in sorted(keep)]
+        used = [b for b in bars if b.day in keep]
+        if used:
+            engines[sym].seed(resample(used, minutes, bounds))
+            out.add(sym)
+    return out
+
+
 def _run_bars(
     sim: _Sim,
     bars: Sequence[Bar],
@@ -424,7 +448,7 @@ def _run_bars(
             st.last_bar = bar
 
 
-def run_backtest(  # noqa: PLR0913 - keyword-only; every input is part of the stamp
+def run_backtest(  # noqa: PLR0912, PLR0913 - keyword-only; every input is part of the stamp
     spec: StrategySpec,
     *,
     bars_1m: Mapping[str, Sequence[Bar]],
@@ -435,8 +459,12 @@ def run_backtest(  # noqa: PLR0913 - keyword-only; every input is part of the st
     stress: int,
     git_sha: str,
     entry_override: EntryOverride | None = None,
+    warmup_1m: Mapping[str, Sequence[Bar]] | None = None,
 ) -> BacktestResult:
     """Simulate ``spec`` over raw 1m bars (resampled to the spec's bar size).
+
+    ``warmup_1m`` (holdout evaluation only, static guard) are EARLIER bars that fill the
+    indicators and nothing else: no signal, trade or return comes from them.
 
     ``entry_override`` replaces the spec's entry condition (random-entry nulls,
     Phase 4C); only the validation harness passes it (static guard)."""
@@ -449,6 +477,10 @@ def run_backtest(  # noqa: PLR0913 - keyword-only; every input is part of the st
         costs.for_symbol(s)  # fail before simulating, not halfway
     raw = {s: list(bars_1m[s]) for s in spec.universe}
     sessions = _sessions_by_day(calendar, raw)
+    warm = {s: list((warmup_1m or {}).get(s, ())) for s in spec.universe}
+    if any(warm.values()) and max(b.day for v in warm.values() for b in v) >= min(sessions):
+        raise ValueError("warm-up bars must end before the first evaluated session")
+    warm_sessions = _sessions_by_day(calendar, warm)
     bounds = [(s.open_utc, s.close_utc) for s in sessions.values()]
     timeline: dict[date, list[Bar]] = defaultdict(list)
     for s in spec.universe:
@@ -462,9 +494,13 @@ def run_backtest(  # noqa: PLR0913 - keyword-only; every input is part of the st
         run_json = {**run_json, "entry_override": "validation_null"}
     daily: dict[str, dict[date, DailyValues]] = {}
     if spec.uses_daily:
-        known = [Session(d, i.open_utc, i.close_utc) for d, i in sorted(sessions.items())]
-        daily = {s: daily_values(s, raw[s], actions, known) for s in spec.universe}
+        both = sorted((warm_sessions | sessions).items())
+        known = [Session(d, i.open_utc, i.close_utc) for d, i in both]
+        daily = {s: daily_values(s, warm[s] + raw[s], actions, known) for s in spec.universe}
         run_json = {**run_json, "daily_values": POLICY | library_versions()}
+    if any(warm.values()):
+        run_json = {**run_json,
+                    "warmup": data_hash(warm, actions, list(warm_sessions.values()))}  # fmt: skip
     stamp = RunStamp(
         git_sha=git_sha,
         spec_hash=spec.spec_hash(),
@@ -481,7 +517,7 @@ def run_backtest(  # noqa: PLR0913 - keyword-only; every input is part of the st
     }
     states = {s: _State() for s in spec.universe}
 
-    seen: set[str] = set()
+    seen = _seed(engines, warm, warm_sessions, calendar, min(sessions), spec.bar_minutes)
     for day in _session_days(calendar, timeline):
         session = sessions.get(day) or SessionInfo.from_calendar(calendar, day)
         assert session is not None  # noqa: S101 - _session_days yields open days only

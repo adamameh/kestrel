@@ -1,7 +1,8 @@
 """Deterministic forecast scorer (Phase 5A.2): resolve, score, test. No LLM.
 
-* ``resolve_due``   writes the outcome of every closed, forecast session whose data is
-  complete. Missing data leaves it unresolved and counted, never dropped.
+* ``resolve_due``   writes the outcome of every forecast session once the NEXT session has
+  closed and the data is complete. Missing data leaves it unresolved and counted. An
+  owner-approved exclusion (data fault) counts as missing; nothing is ever deleted.
 * ``score``         per version and target: Brier, log loss, calibration, hit rate vs
   base rate; QLIKE and MSE for ``rv``.
 * ``checkpoints``   significance at the planned day counts ONLY, on exactly the first
@@ -70,17 +71,19 @@ def resolve_due(
     ledger: ForecastLedger, calendar: MarketCalendar, inputs: Inputs, now: datetime, *, actor: str
 ) -> tuple[list[date], dict[date, str]]:
     """(sessions resolved now, sessions still unresolved and why)."""
-    done = ledger.resolutions()
+    done, void = ledger.resolutions(), ledger.void()
     want: dict[date, set[str]] = {}
     for b in ledger.batches():
-        want.setdefault(b.target_session, set()).update(b.values)
+        syms = {s for s in b.values if (s, b.target_session) not in void}
+        if syms:
+            want.setdefault(b.target_session, set()).update(syms)
     resolved, pending = [], {}
     for day in sorted(set(want) - set(done)):
         s = calendar.session_on(day)
-        if s is None or now < s.close_utc:
+        if s is None or now < ledger.final_at(s):
             continue
         try:
-            hist = {sym: inputs(sym, day) for sym in sorted(want[day])}
+            hist = {sym: inputs(sym, day, ledger.excluded(sym)) for sym in sorted(want[day])}
         except (FitError, OSError, ValueError, RuntimeError) as exc:
             pending[day] = f"{type(exc).__name__}: {exc}"[:200]
             continue
@@ -106,16 +109,16 @@ Pairs = dict[date, list[tuple[float, float]]]  # session -> (forecast, truth) pe
 
 
 def _pairs(f: FrozenForecaster, t: Target, batches: Sequence[Batch],
-           res: dict[date, Resolution]) -> Pairs:  # fmt: skip
+           res: dict[date, Resolution], void: set[tuple[str, date]]) -> Pairs:  # fmt: skip
     out: Pairs = {}
     for b in batches:
         r = res.get(b.target_session)
         if b.version != f.version or r is None:
             continue
         row = [(b.values[s][t], _truth(r.outcomes[s], t, f.vol_cut.get(s)))
-               for s in sorted(b.values)]  # fmt: skip
+               for s in sorted(b.values) if (s, b.target_session) not in void]  # fmt: skip
         full = [(p, y) for p, y in row if y is not None]
-        if len(full) == len(row):
+        if full and len(full) == len(row):
             out[b.target_session] = full
     return out
 
@@ -127,6 +130,7 @@ class Score:
     target: Target
     days: int
     unresolved: int
+    excluded: int = 0  # sessions with an excluded symbol: they count as missing
     brier: float | None = None
     log_loss: float | None = None
     hit_rate: float | None = None
@@ -150,26 +154,29 @@ def _calibration(py: Sequence[tuple[float, float]]) -> tuple[tuple[float, float,
 
 
 def score(ledger: ForecastLedger) -> list[Score]:
-    batches, res = ledger.batches(), ledger.resolutions()
+    batches, res, void = ledger.batches(), ledger.resolutions(), ledger.void()
     out = []
     for f in ledger.versions().values():
         issued = {b.target_session for b in batches if b.version == f.version}
+        hit = {d for d in issued if any((s, d) in void for s in f.fits)}
+        gone = {d for d in issued if all((s, d) in void for s in f.fits)}
         for t in f.targets:
-            pairs = _pairs(f, t, batches, res)
+            pairs = _pairs(f, t, batches, res, void)
             py = [x for row in pairs.values() for x in row]
-            base = Score(f.forecaster_id, f.version, t, len(pairs), len(issued - set(pairs)))
+            base = Score(f.forecaster_id, f.version, t, len(pairs),
+                         len(issued - set(pairs) - gone), len(hit))  # fmt: skip
             if not py:
                 out.append(base)
             elif t == "rv":
                 out.append(Score(
-                    f.forecaster_id, f.version, t, base.days, base.unresolved,
+                    f.forecaster_id, f.version, t, base.days, base.unresolved, base.excluded,
                     qlike=_mean([qlike(p, y) for p, y in py]),
                     mse=_mean([squared_error(p, y) for p, y in py]),
                 ))  # fmt: skip
             else:
                 freq = _mean([y for _, y in py])
                 out.append(Score(
-                    f.forecaster_id, f.version, t, base.days, base.unresolved,
+                    f.forecaster_id, f.version, t, base.days, base.unresolved, base.excluded,
                     brier=_mean([brier(p, y > 0.5) for p, y in py]),
                     log_loss=_mean([log_loss(p, y > 0.5) for p, y in py]),
                     # p = 0.5 takes no side: half a hit
@@ -197,6 +204,7 @@ class CheckpointResult:
 def checkpoints(ledger: ForecastLedger) -> list[CheckpointResult]:
     """Checkpoints reached and not yet recorded. Nothing is tested between or after."""
     batches, res, versions = ledger.batches(), ledger.resolutions(), ledger.versions()
+    void = ledger.void()
     total = ledger.trial_count()
     done = {(r.days, x.version, x.target) for r in ledger.checkpoint_runs() for x in r.tests}
     first: dict[tuple[str, Target], FrozenForecaster] = {}
@@ -214,12 +222,12 @@ def checkpoints(ledger: ForecastLedger) -> list[CheckpointResult]:
                 ref = first.get((BASELINE[t], t))
                 if ref is None or ref.version == f.version or (cp.days, f.version, t) in done:
                     continue
-                mine = _pairs(f, t, batches, res)
-                theirs = _pairs(ref, t, batches, res)
+                mine = _pairs(f, t, batches, res, void)
+                theirs = _pairs(ref, t, batches, res, void)
                 days = sorted(set(mine) & set(theirs))[: cp.days]
                 if len(days) < cp.days:
                     continue
-                if any(d <= days[-1] and d not in res
+                if any(d <= days[-1] and d not in res and not all((s, d) in void for s in f.fits)
                        for d in issued[f.version] & issued[ref.version]):  # fmt: skip
                     continue  # its outcome would change which days are the first ones
                 loss = qlike if t == "rv" else squared_error  # Brier is squared error

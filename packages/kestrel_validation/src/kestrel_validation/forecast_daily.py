@@ -1,6 +1,7 @@
 """One daily forecast pass, after the close (Phase 5A.2). Safe to run any number of times.
 
-1. resolve every closed session whose data is complete;
+1. record owner-approved exclusions, then resolve every session that is final (the next
+   one has closed) and whose data is complete;
 2. if today's session closed less than the lock ago, issue each registered version's
    forecast for the next session. A version that already forecast it is skipped.
 
@@ -11,7 +12,7 @@ calendar decides everything about time; the scheduler may fire as often as it li
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Final
@@ -22,8 +23,10 @@ from kestrel_models.forecaster import FrozenForecaster
 from kestrel_validation.forecast_intake import BatchMessage
 from kestrel_validation.forecast_ledger import (
     Batch,
+    ExclusionRequest,
     ForecastIntegrityError,
     ForecastLedger,
+    ForecastRefused,
     Inputs,
 )
 from kestrel_validation.forecast_scorer import record_checkpoints, resolve_due
@@ -88,12 +91,20 @@ def run_daily(  # noqa: PLR0913 - keyword-only wiring
     send: Send,
     clock: Callable[[], datetime],
     first: date,
+    exclusions: Sequence[ExclusionRequest] = (),
 ) -> DailyReport:
     now = clock()
     s = calendar.session_on(calendar.exchange_date(now))
     due = s is not None and data_ready_at(s) <= now
     late = s is not None and now > s.close_utc + timedelta(minutes=ledger.plan.lock_minutes)
     rep = DailyReport(session=s.day if s is not None and due and not late else None)
+    have = {(x.symbol, x.session) for x in ledger.exclusions()}
+    for x in exclusions:  # owner-approved data faults, before anything is scored
+        if (x.symbol, x.session) not in have:
+            try:
+                ledger.exclude(actor=ACTOR, request=x)
+            except (ForecastRefused, FitError) as exc:
+                rep.refused[f"exclusion of {x.symbol} {x.session}"] = str(exc)
     rep.resolved, rep.unresolved = resolve_due(ledger, calendar, inputs, now, actor=ACTOR)
     record_checkpoints(ledger, actor=ACTOR)
     if s is not None and rep.session is not None:
@@ -115,7 +126,7 @@ def _issue(  # noqa: PLR0913, PLR0917 - internal step of run_daily
         try:
             for sym in f.fits:
                 if sym not in cache:
-                    cache[sym] = inputs(sym, s.day)
+                    cache[sym] = inputs(sym, s.day, ledger.excluded(sym))
         except (FitError, OSError, ValueError, RuntimeError) as exc:
             rep.problem = f"no forecasts, inputs unusable: {type(exc).__name__}: {exc}"[:300]
             return

@@ -6,6 +6,7 @@ from dataclasses import replace
 
 import pytest
 from tests.models.sims import simulate
+from tests.validation.ladder_world import cutoffs
 
 from kestrel_models import DailySeries, FitError
 from kestrel_validation.ladder import DIRECTION, LadderReport, run_ladder, walk
@@ -18,7 +19,8 @@ def _four(dgp: str, seed: int, n: int = 1500) -> list[DailySeries]:
 
 
 def _run(rungs: tuple[tuple[str, ...], ...], series: list[DailySeries]) -> LadderReport:
-    return run_ladder(rungs, series, window=W, refit=REFIT)
+    cut = cutoffs(W, REFIT, len(series[0]), len(series))
+    return run_ladder(rungs, series, window=W, refit=REFIT, cutoffs=cut)
 
 
 def test_walk_never_sees_the_session_it_forecasts() -> None:

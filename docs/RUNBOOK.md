@@ -152,11 +152,19 @@ No orders, LLM, Slack posts or cloud writes. `run` reads the `alpaca-data-*` key
 ```sh
 export KESTREL_MODE=paper KESTREL_GCP_PROJECT_ID=kestrel-agent-518402
 uv run python -m kestrel_validation.ladder      # pre-holdout data; reports in data/forecast_research/
+# Only if the ladder's window, refit or data length changes (simulation, about an hour):
+#   uv run python -m kestrel_validation.ladder_calibration
+#   uv run python -m kestrel_validation.ladder_calibration --small garch11 --reps 500 --margin 2 --phase 2
 uv run python scripts/forecast_job.py freeze    # writes config/forecasters/ and forecast_events.json: review
 uv run python scripts/forecast_job.py init      # registers them in data/forecast_rehearsal/
 uv run python scripts/forecast_job.py run       # every session, 20 to 60 minutes after the close
 ```
 - `run` is safe to repeat. After close + 60 minutes it only resolves; that session is missed.
+- Outcomes are final one session later, so the newest session always shows as unresolved.
+- A session with broken data blocks its symbol until the data is repaired. If it cannot be:
+  add `{"symbol", "session", "approved_by", "approved_on"}` to
+  `config/governance/forecast_exclusions.json`, commit, and `run` again after the next close.
+  It is refused if the fixed rule finds no fault or the session is already scored.
 - To stop: do not run it. There is no scheduler yet.
 - `freeze` refuses to overwrite: a refit is a new version and a new trial.
 - `ForecastIntegrityError`: the ledger was edited or a write was interrupted. Nothing more is

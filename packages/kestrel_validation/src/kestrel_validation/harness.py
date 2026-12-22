@@ -437,14 +437,16 @@ def holdout_backtest(  # noqa: PLR0913 - keyword-only
     config: BacktestConfig,
     stress: int,
     git_sha: str,
+    warmup_1m: Mapping[str, Sequence[Bar]],
 ) -> tuple[BacktestResult, tuple[date, ...], tuple[float, ...]]:
     """PROMOTION ONLY (static guard), inside ``open_holdout``: the bars come from a
-    live grant. Not a trial record; the holdout read already counts as one."""
+    live grant. Not a trial record; the holdout read already counts as one.
+    ``warmup_1m``: research bars from before the holdout, for indicators only."""
     bars_1m = _universe_bars(spec, bars_1m)
     sessions = session_days(calendar, bars_1m)
     result = run_backtest(
         spec, bars_1m=bars_1m, actions=actions, calendar=calendar, costs=costs,
-        config=config, stress=stress, git_sha=git_sha,
+        config=config, stress=stress, git_sha=git_sha, warmup_1m=warmup_1m,
     )  # fmt: skip
     return result, tuple(sessions), session_returns(result, sessions)
 

@@ -33,6 +33,8 @@ scoring are deterministic code. Agents propose; governance tests and decides.
 - Built in 5A.2 (`kestrel_models`): coin flip, base rate, momentum; rolling std, EWMA, GARCH,
   GJR, EGARCH, HAR-RV; the H-001 v1 band. Parameters are frozen on pre-holdout data; a refit
   is a new version. Only references and ladder winners enter the forward ledger.
+- Nested ladder pairs must beat cutoffs calibrated by simulation to a false-pass rate of 5% or
+  less (`config/governance/ladder_cutoffs.json`); no file, no pass.
 
 ## Placement
 - An Analyst sub-team inside Research, on the existing agent runtime: permissions, per-agent
@@ -61,7 +63,33 @@ scoring are deterministic code. Agents propose; governance tests and decides.
 - Reports Brier score, log loss, calibration, hit rate vs base rate, and the same for
   baselines: always-up, momentum, coin flip.
 - Missing or stale data leaves a forecast unresolved and counted; it is never dropped.
+- Outcomes are final once the NEXT session has closed (owner), so late bars and dividends are in.
+- Exclusions (owner): only an objective data fault by the fixed rule in `session_fault`, approved
+  in `config/governance/forecast_exclusions.json`, recorded before the session is scored.
+  Excluded forecasts count as missing and stay in the ledger. The next session's return would
+  start from the broken close, so it is lost too.
+- No forecaster joins once forecasting has started, unless a new owner-approved alpha plan
+  lists its exact version (owner).
 - Forward-only. LLM forecasts are never backtested (the model may remember the outcome).
+
+### What the forward test can detect
+Smallest true improvement found 80% of the time (`python -m kestrel_validation.forecast_power`).
+Alpha is split over the registered trials: 6 = the four references only (best case), 27 =
+every ladder model registered as well.
+
+| Trials | Days | Alpha per test | Hit rate | Brier gain | QLIKE gain |
+|---|---|---|---|---|---|
+| 6 | 60 | 0.00083 | 73.7% to 86.6% | 0.056 to 0.134 | 0.115 (41%) |
+| 6 | 120 | 0.00250 | 66.0% to 78.0% | 0.026 to 0.079 | 0.072 (26%) |
+| 6 | 250 | 0.00500 | 60.6% to 70.0% | 0.011 to 0.040 | 0.047 (17%) |
+| 27 | 60 | 0.00019 | 75.7% to 88.4% | 0.066 to 0.148 | 0.128 (46%) |
+| 27 | 120 | 0.00056 | 67.9% to 80.4% | 0.032 to 0.093 | 0.082 (29%) |
+| 27 | 250 | 0.00111 | 62.1% to 72.3% | 0.015 to 0.050 | 0.053 (19%) |
+
+- Hit rate and Brier: against the coin flip. The low end assumes the four symbols are
+  independent bets, the high end that they all move together; the truth is in between.
+- QLIKE: against the rolling std, share of its loss in brackets. The day-to-day noise comes
+  from simulated GARCH data, so treat it as approximate.
 
 ## Variants and proof
 - Any change to prompt, model or inputs is a new analyst with a fresh record.

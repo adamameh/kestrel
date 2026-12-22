@@ -138,3 +138,32 @@ def test_merge_refuses_holdout_rows_after_the_holdout_end(tmp_path: Path, kind: 
     with pytest.raises(LakeError, match="after the holdout end"):
         merge_lakes(tmp_path / "research", tmp_path / "bad", tmp_path / "merged-bad")
     assert not (tmp_path / "merged-bad").exists()
+
+
+def test_an_excluded_session_is_skipped_and_never_bridged(tmp_path: Path) -> None:
+    """The day has no row, nor has the next one: its return needs the broken close."""
+    root = _tree(tmp_path, DAYS, [DAYS[0], DAYS[2], DAYS[3]])  # DAYS[1] has no bars
+    read = ForwardInputs(root)
+    assert read.fault("QQQ", DAYS[1]) == "0 of 390 minutes present"
+    assert read.fault("QQQ", DAYS[2]) is None
+    out = {DAYS[1]}
+    assert read.history("QQQ", DAYS[3], out).days == (DAYS[3],)
+    for d in (DAYS[1], DAYS[2]):
+        with pytest.raises(FitError, match="excluded"):
+            read.history("QQQ", d, out)
+    with pytest.raises(FitError, match="minutes present"):
+        read.history("QQQ", DAYS[3])  # without the exclusion the lane stays blocked
+
+
+def test_corrupt_and_cut_off_sessions_are_faults_and_a_bad_price_is_not(tmp_path: Path) -> None:
+    rows = {d: session_bars(d, price=PRICE[d]) for d in DAYS}
+    rows[DAYS[1]][100]["high"] = 0.01  # impossible: below the open
+    rows[DAYS[2]] = rows[DAYS[2]][:-30]  # the download stopped at 15:30
+    write_sessions(tmp_path, [_spec(d) for d in DAYS])
+    write_partition(tmp_path, "QQQ", 2026, rows_to_table([r for d in DAYS for r in rows[d]]))
+    read = ForwardInputs(tmp_path)
+    assert "corrupt" in str(read.fault("QQQ", DAYS[1]))
+    assert read.fault("QQQ", DAYS[2]) == "the first or last minute is missing"
+    assert read.fault("QQQ", DAYS[3]) is None  # a large move is not a fault
+    with pytest.raises(FitError, match="no stored session"):
+        read.fault("QQQ", date(2026, 12, 28))

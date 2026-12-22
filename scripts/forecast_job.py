@@ -49,9 +49,11 @@ from kestrel_validation.forecast_ledger import (
     ForecastLedger,
     forecast_store,
     load_alpha_plan,
+    load_exclusions,
 )
 from kestrel_validation.forecast_scorer import score
 from kestrel_validation.ladder import OUT_DIR, SYMBOLS, load_daily
+from kestrel_validation.ladder_calibration import load_cutoffs
 from kestrel_validation.local_audit import JsonlAuditLog
 from kestrel_validation.submissions import Outcome
 
@@ -82,7 +84,8 @@ def _ledger(calendar: MarketCalendar) -> ForecastLedger:
     return ForecastLedger(
         forecast_store(objects), anchor=CheckpointAnchor(objects, "head.json"), clock=CLOCK,
         audit=JsonlAuditLog(REHEARSAL / "audit.jsonl", CLOCK), calendar=calendar,
-        inputs=ForwardInputs().history, plan=load_alpha_plan(), vol_cut=load_cuts(CONFIG),
+        inputs=ForwardInputs().history, fault=ForwardInputs().fault,
+        plan=load_alpha_plan(), vol_cut=load_cuts(CONFIG),
         approved={f.version for f in load_forecasters(CONFIG)}.__contains__,
     )  # fmt: skip
 
@@ -97,7 +100,8 @@ def cmd_freeze() -> int:
     if any(r["data_hashes"] != {s.symbol: s.data_hash() for s in series} for r in reports):
         _out("REFUSED: the ladder ran on other data; run it again")
         return 2
-    cuts, fs = freeze_all(series, passed_models(reports))
+    # Refuses a report judged with cutoffs other than config/governance's.
+    cuts, fs = freeze_all(series, passed_models(reports, load_cutoffs()))
     write_frozen(cuts, fs, CONFIG)
     for f in fs:
         _out(f"{f.forecaster_id}: {', '.join(f.targets)} version {f.version[:12]}")
@@ -136,13 +140,17 @@ def _digest(ledger: ForecastLedger, rep: DailyReport, now: datetime) -> list[str
                 f"{word} at day {run.days} (p={c.p:.4f})")  # fmt: skip
     verdict = {k: ", ".join(v) for k, v in said.items()}
     rows = [ForecastRow(
-        s.forecaster_id, s.target, s.days, s.unresolved, rep.missed.get(s.forecaster_id),
+        s.forecaster_id, s.target, s.days, s.unresolved,
+        rep.missed.get(s.forecaster_id, 0) + s.excluded,
         s.brier, s.log_loss, s.hit_rate, s.base_rate, s.qlike, s.mse,
         verdict.get((s.version, s.target)),
     ) for s in score(ledger)]  # fmt: skip
     notes = [f"{k} is warming up ({v})" for k, v in rep.waiting.items()]
     notes += [f"{k} was refused: {v}" for k, v in rep.refused.items()]
     notes += [f"{d} is unresolved: {v}" for d, v in rep.unresolved.items()]
+    for x in ledger.exclusions():
+        notes.append(f"{x.symbol} {x.session} is excluded, its forecasts count as missing: "
+                     f"{x.fault} (approved by {x.approved_by} {x.approved_on})")  # fmt: skip
     if rep.problem:
         notes.append(rep.problem)
     day = rep.session or MarketCalendar.exchange_date(now)
@@ -171,6 +179,7 @@ def cmd_run(*, download: bool) -> int:
         rep = run_daily(
             ledger=ledger, calendar=calendar, inputs=ForwardInputs().history,
             send=lambda raw: decide_forecast(raw, ledger), clock=CLOCK.now, first=first,
+            exclusions=load_exclusions(),
         )  # fmt: skip
         _out(f"issued {rep.issued or 'nothing'}; resolved {[str(d) for d in rep.resolved]}")
         _out("--- Slack digest (dry run, not sent) ---")

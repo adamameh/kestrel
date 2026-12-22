@@ -56,6 +56,7 @@ from kestrel_core.strategy_spec import StrategySpec
 from kestrel_lake.holdout import HoldoutGrant, issue_grant, load_policy
 from kestrel_lake.reader import calendar_source, load_actions, load_bars, read_sessions
 from kestrel_lake.split import merge_lakes, post_holdout_files, verify_holdout
+from kestrel_models.indicators import WINDOW as INDICATOR_WINDOW
 from kestrel_validation import gate_checks as gc
 from kestrel_validation import gates as gates_mod
 from kestrel_validation.gates import (
@@ -88,6 +89,7 @@ from kestrel_validation.perturb import PerturbationRow, perturbations, summarize
 from kestrel_validation.recompute import Mismatch, Replayed, recompute
 from kestrel_validation.regimes import RegimeConfig, load_regimes
 from kestrel_validation.robustness import RobustnessReport, RobustnessSettings, run_robustness
+from kestrel_validation.splits import warmup_sessions
 from kestrel_validation.stores import cloud, load_store_config
 from kestrel_validation.trials import (
     HoldoutReadBody,
@@ -595,6 +597,19 @@ def _in_sample(  # noqa: PLR0913 - keyword-only; one call site
     return gates, sessions, returns, inp
 
 
+def _warmup_bars(spec: StrategySpec) -> dict[str, list[Bar]]:
+    """Research-lake bars from just before the holdout, to fill indicators (owner, F45).
+    Read WITHOUT a grant, so the sealed reader itself guarantees they are pre-holdout."""
+    start = load_policy().holdout_start
+    need = warmup_sessions(spec)
+    if spec.uses_daily:
+        need = max(need, INDICATOR_WINDOW + 1)  # n returns need n + 1 closes
+    days = sorted(s.day for s in read_sessions(LAKE_ROOT) if s.day < start)[-need:]
+    if not days or need == 0:
+        return {}
+    return {s: load_bars(LAKE_ROOT, s, days[0], days[-1]) for s in spec.universe}
+
+
 def _holdout(  # noqa: PLR0913 - keyword-only; one call site
     *, actor: str, reg: TrialRegistry, spec: StrategySpec, body: TrialBody,
     cfg: GateConfig, inp: _Inputs,
@@ -612,11 +627,12 @@ def _holdout(  # noqa: PLR0913 - keyword-only; one call site
                 return HoldoutResult(status=CE, read_seq=read[0], read_hash=read[1],
                                      detail="no holdout sessions in the lake")  # fmt: skip
             bars = {s: reader.load_bars(s, start, days[-1]) for s in spec.universe}
+            warm = _warmup_bars(spec)
             actions = reader.load_actions(spec.universe)
             cal = MarketCalendar(reader.calendar_source())
             runs = {k: holdout_backtest(spec=spec, bars_1m=bars, actions=actions, calendar=cal,
                                         costs=inp.costs, config=inp.config, stress=k,
-                                        git_sha=body.git_sha)
+                                        git_sha=body.git_sha, warmup_1m=warm)
                     for k in (1, cfg.cost_stress)}  # fmt: skip
     except RegistryRefusedError as exc:
         return HoldoutResult(status=CE, read_seq=read[0], read_hash=read[1],

@@ -7,7 +7,8 @@ forecast uses parameters fitted on the previous ``WINDOW`` sessions, refitted ev
 ``REFIT`` sessions. If a refit fails, the previous parameters stay and it is counted.
 
 Pass rule (owner, 2026-12-22): one-sided p < 0.05, pooled across symbols.
-* nested pairs: Clark-West, on squared error;
+* nested pairs: Clark-West, on squared error, against cutoffs calibrated by simulation
+  for exactly these settings (ladder_calibration.py, config/governance/ladder_cutoffs.json);
 * other pairs: Diebold-Mariano with HAC errors, on QLIKE (vol) or Brier (direction).
 Two challengers on one rung share the 5% (Holm); if both pass, the lower loss survives.
 BIC on the first window only (no evaluation data) may screen out a challenger.
@@ -15,9 +16,7 @@ BIC on the first window only (no evaluation data) may screen out a challenger.
 Vol errors are divided by each symbol's mean RV in the first window, so the most
 volatile symbol does not decide the pooled squared-error test.
 
-Measured false-positive rate of Clark-West here (40 simulated true nulls per pair, 4
-symbols): about 10% GARCH -> GJR, 20% EWMA -> GARCH, 2.5-5% direction. A borderline
-vol pass is weak evidence. This is research evidence; the forward ledger is the test.
+This is research evidence; the forward ledger is the test.
 """
 
 from __future__ import annotations
@@ -36,6 +35,7 @@ from typing import Any, Final
 from kestrel_core.market_calendar import EXCHANGE_TZ, Session, SessionSpec
 from kestrel_lake.holdout import load_policy
 from kestrel_lake.reader import load_actions, load_bars, read_sessions
+from kestrel_lake.split import post_holdout_files
 from kestrel_models import MODELS, DailySeries, FitError
 from kestrel_models.base import library_versions
 from kestrel_models.daily import daily_series
@@ -47,6 +47,7 @@ from kestrel_validation.forecast_stats import (
     holm,
     qlike,
 )
+from kestrel_validation.ladder_calibration import LadderCutoffs, calibrated_p, load_cutoffs
 
 __all__ = ["DIRECTION", "VOLATILITY", "LadderReport", "Walk", "load_daily", "run_ladder", "walk"]
 
@@ -110,6 +111,7 @@ class Step:
     decided_by: TestResult | None  # None: screened out by BIC
     passed: bool
     note: str = ""
+    p_calibrated: float | None = None  # nested pairs: the p-value the decision used
 
 
 @dataclass(frozen=True)
@@ -124,6 +126,7 @@ class LadderReport:
     survivor: str
     failed_refits: dict[str, int]
     data_hashes: dict[str, str]
+    cutoffs: str  # sha256 of the calibrated cutoffs used
     libraries: dict[str, str] = field(default_factory=library_versions)
 
     def to_json(self) -> dict[str, Any]:
@@ -162,7 +165,14 @@ def judge(  # noqa: PLR0913 - keyword-only settings
     window: int = WINDOW,
     refit: int = REFIT,
     alpha: float = ALPHA,
+    cutoffs: LadderCutoffs | None = None,
 ) -> LadderReport:
+    cut = cutoffs or load_cutoffs()
+    n = len(series[0])
+    if (cut.window, cut.refit, cut.symbols) != (window, refit, len(series)) or not (
+        0.9 <= n / cut.sessions <= 1.1
+    ):
+        raise FitError("the ladder's settings differ from the calibrated ones: calibrate again")
     if len({s.days for s in series}) != 1:
         raise FitError("symbols do not share the same sessions")
     vol = MODELS[rungs[0][0]].kind == "variance"
@@ -180,19 +190,23 @@ def judge(  # noqa: PLR0913 - keyword-only settings
 
     survivor, steps = rungs[0][0], []
     for rung in rungs[1:]:
-        tests: list[tuple[str, TestResult]] = []
+        tests: list[tuple[str, TestResult, float]] = []
         for c in rung:
             if _screened(walks[survivor], walks[c]):
                 steps.append(Step(survivor, c, None, passed=False, note="worse BIC everywhere"))
             elif (survivor, c) in NESTED:
-                tests.append((c, clark_west(y, f[survivor], f[c])))
+                cw = clark_west(y, f[survivor], f[c])
+                tests.append((c, cw, calibrated_p(cw, cut.pair(survivor, c))))
             else:
-                tests.append((c, diebold_mariano(main[survivor], main[c])))
+                dm = diebold_mariano(main[survivor], main[c])
+                tests.append((c, dm, dm.p))
         # Holm shares alpha over the whole rung, screened-out challengers included.
-        ps = [t.p for _, t in tests] + [1.0] * (len(rung) - len(tests))
+        ps = [p for _, _, p in tests] + [1.0] * (len(rung) - len(tests))
         ok = holm(ps, alpha)
-        steps += [Step(survivor, c, t, passed=k) for (c, t), k in zip(tests, ok, strict=False)]
-        winners = [c for (c, _), k in zip(tests, ok, strict=False) if k]
+        steps += [Step(survivor, c, t, passed=k,
+                       p_calibrated=p if (survivor, c) in NESTED else None)
+                  for (c, t, p), k in zip(tests, ok, strict=False)]  # fmt: skip
+        winners = [c for (c, _, _), k in zip(tests, ok, strict=False) if k]
         if winners:
             survivor = min(winners, key=lambda c: next(iter(losses[c].values())))
     return LadderReport(
@@ -200,7 +214,7 @@ def judge(  # noqa: PLR0913 - keyword-only settings
         first_day=series[0].days[window], last_day=series[0].days[-1], losses=losses,
         steps=steps, survivor=survivor,
         failed_refits={m: sum(w.failed_refits for w in ws) for m, ws in walks.items()},
-        data_hashes={s.symbol: s.data_hash() for s in series},
+        data_hashes={s.symbol: s.data_hash() for s in series}, cutoffs=cut.sha256(),
     )  # fmt: skip
 
 
@@ -208,9 +222,10 @@ def _walk_task(t: tuple[str, DailySeries, int, int]) -> Walk:
     return walk(*t)
 
 
-def run_ladder(
+def run_ladder(  # noqa: PLR0913 - keyword-only settings
     rungs: Sequence[Sequence[str]], series: Sequence[DailySeries], *,
     window: int = WINDOW, refit: int = REFIT, jobs: int = 1,
+    cutoffs: LadderCutoffs | None = None,
 ) -> LadderReport:  # fmt: skip
     names = [m for r in rungs for m in r]
     tasks = [(m, s, window, refit) for m in names for s in series]
@@ -221,7 +236,7 @@ def run_ladder(
         done = [_walk_task(t) for t in tasks]
     k = len(series)
     walks = {m: done[i * k : (i + 1) * k] for i, m in enumerate(names)}
-    return judge(rungs, walks, series, window=window, refit=refit)
+    return judge(rungs, walks, series, window=window, refit=refit, cutoffs=cutoffs)
 
 
 # ------------------------------------------------------------------ real data
@@ -244,8 +259,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Walk-forward model ladder on pre-holdout data.")
     ap.add_argument("--jobs", type=int, default=4)
     args = ap.parse_args(argv)
+    load_cutoffs()  # refuse before the slow part, not after it
+    leaked = post_holdout_files(RESEARCH_LAKE, load_policy().holdout_start)
+    if leaked:
+        raise SystemExit(f"REFUSED: the research lake holds sealed rows: {leaked[:3]}")
     with ProcessPoolExecutor(args.jobs) as ex:
         series = list(ex.map(load_daily, SYMBOLS))
+    sys.stdout.write(f"data: {RESEARCH_LAKE}, {series[0].days[0]}..{series[0].days[-1]}\n")
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     for rungs in (VOLATILITY, DIRECTION):
@@ -259,6 +279,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         for st in rep.steps:
             t = st.decided_by
             why = st.note if t is None else f"{t.test} t={t.t:.2f} p={t.p:.4f}"
+            if st.p_calibrated is not None:
+                why += f", calibrated p<={st.p_calibrated:.4g}"
             verdict = "PASS" if st.passed else "fail"
             out.append(f"  {st.incumbent} -> {st.challenger}: {verdict} ({why})")
         sys.stdout.write("\n".join(out) + "\n")
