@@ -340,7 +340,7 @@ The holdout is closed: it ends 2026-12-18 (`holdout_end`). Data from 2026-12-21 
 lane and never becomes a holdout batch; the merge refuses a batch holding later rows.
 
 ## Phase 5A.2b: official forecast jobs (owner runs every step, in order)
-STATUS 2026-12-23: steps 1 and 2 done by the owner (apply 1: 30 added, 0 changed, 0 destroyed).
+STATUS 2026-12-23: steps 1 to 4 done by the owner; step 5 is next (live state in STATUS.md).
 Jobs: `kestrel-forecast-{ingest,govern,forecast,digest}`, every 10 minutes 13:00-17:59 New York.
 
 **Part A (steps 1-6) may run before the rehearsal passes** (owner, 2026-12-23): every schedule stays

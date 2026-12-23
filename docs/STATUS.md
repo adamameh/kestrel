@@ -5,9 +5,21 @@
 test) are scheduled after 2026-12-29**, once soft-deleted holdout objects expire.
 **5A.2** forecasting core: branch `phase-5a2-forecasting`; ladder run and forecasters
 frozen by the owner 2026-12-22; daily local rehearsal (not counted).
-**5A.2b** official jobs on Cloud Run: branch `phase-5a2b-official`, code and Terraform ready,
-apply 1 done 2026-12-23 (no jobs yet). Build, apply 2 and the access check come next, all paused;
-`forecast-init` and unpausing wait for the 2026-12-23 rehearsal to pass (F44). Trading is paper only. Nothing is deployed and nothing trades.
+**5A.2b** official jobs on Cloud Run: branch `phase-5a2b-official`, deployed with every schedule
+paused; live state below. Trading is paper only. No forecast job has run yet and nothing trades.
+
+## 5A.2b live state (2026-12-23, reported by the owner)
+- Apply 1 done (30 added) and apply 2 done (12 added); 0 changed, 0 destroyed in both.
+- Image `sha256:f0a661705a489ccb9fdcf45802d90c895e05765a85b8d17a3989c515476348da`, built from
+  commit `9f9cc32` as `kst-build`. All 4 jobs run on this digest.
+- All 4 schedulers PAUSED. No ledger exists: `forecast-init` has not run.
+- Default-account roles removed (`roles/editor`, `roles/cloudbuild.builds.builder`); check 1 clean
+  after apply 2.
+- Scheduler retry drift fixed (`e96fb37`); a fresh plan shows "No changes".
+- **Next:** RUNBOOK "Phase 5A.2b", Part A step 5 (kill switch) and step 6 (access check).
+- **Then Part B**, only after the 2026-12-23 rehearsal passes (16:20 to 17:00 New York, run from the
+  main checkout, F44): smoke test, `forecast-init`, unpause.
+- The owner runs every cloud command. Work in the worktree `.claude/worktrees/5a2b`; not pushed.
 
 ## Done
 - 0 scaffold, CI, secret scanning, paper mode assertion
@@ -20,8 +32,7 @@ apply 1 done 2026-12-23 (no jobs yet). Build, apply 2 and the access check come 
 
 ## Next
 4E steps 7-9, then:
-- 5A.2b: go-live checklist in the RUNBOOK ("Phase 5A.2b: official forecast jobs"): part A now,
-  part B after the rehearsal passes; `forecast-init` starts the official ledger
+- 5A.2b: finish the go-live checklist (live state above); `forecast-init` starts the official ledger
 - 5A.1 macro data in parallel once terms confirmed, [DATA_SOURCES.md](DATA_SOURCES.md)
 - 5A.3 LLM analysts (after baselines run; owner approves cost); "why it moved" explainer;
   news sentiment later
@@ -59,8 +70,9 @@ Later (design only, [ARCHITECTURE.md](ARCHITECTURE.md#planned-additions-2026-12-
 - Tested offline with fakes: every job end to end, void and missed days, overlapping runs, a kill
   before each write, lock edges, halts, tampered files, ledger repair, exact IAM guards. The
   owner's `terraform plan` of 2026-12-23 shows 30 to add, 0 to change, 0 to destroy.
-- NOT tested: apply 2, the Docker build, any request to the real GCS, Pub/Sub, Firestore,
-  Cloud Run or Scheduler, the email alerts. `check-access` proves the permissions before go-live.
+- NOT tested: any job run in the cloud, so no job has yet used the real GCS, Pub/Sub, Firestore or
+  Secret Manager; a scheduler starting a job; the email alerts. `check-access` proves the
+  permissions before go-live.
 - Risks: a corrupted stored snapshot stops later ingests until fixed by hand (F58); the
   secret filter cannot see native code that writes to the output directly; a crash inside a ledger append closes the ledger
   until the owner repairs it; each run re-reads the whole ledger, slower as it grows.
