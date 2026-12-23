@@ -7,7 +7,8 @@ It pins:
 - the exact grant maps they iterate over (secrets, Firestore, audit buckets) and
   the database names the Firestore grants target,
 - no ACL resources, no service account keys, no allUsers/allAuthenticatedUsers,
-- nothing scheduled or serving yet, no secret values, no live secret names,
+- no Cloud Run services; jobs and schedules are pinned in test_infra_forecast_guard.py,
+- no secret values, no live secret names,
 - deletion protection: Firestore delete protection, prevent_destroy on buckets,
   audit retention (90 days, unlocked) and soft delete (30 days).
 """
@@ -110,9 +111,14 @@ def test_parser_sees_the_resources() -> None:
 
 
 FORBIDDEN_PREFIXES = (
-    "google_cloud_run",
+    "google_cloud_run_service",
+    "google_cloud_run_v2_service",
+    "google_cloud_run_v2_worker_pool",
+    "google_cloud_run_domain_mapping",
     "google_cloudrun",
-    "google_cloud_scheduler",
+    "google_cloudbuild",  # no triggers: the owner starts builds
+    "google_cloudfunctions",
+    "google_compute",
     "google_bigquery",
     "google_secret_manager_secret_version",
     "google_service_account_key",
@@ -120,7 +126,7 @@ FORBIDDEN_PREFIXES = (
 FORBIDDEN_SUBSTRINGS = ("_acl", "access_control")
 
 
-def test_no_scheduled_or_serving_resources_no_secret_values_no_keys() -> None:
+def test_no_serving_resources_no_secret_values_no_keys() -> None:
     assert [t for t, _ in resources() if t.startswith(FORBIDDEN_PREFIXES)] == []
 
 
@@ -150,6 +156,16 @@ ALLOWED_IAM = {
     ("google_pubsub_topic_iam_member", "dead_letter_forward"),
     ("google_pubsub_subscription_iam_member", "dead_letter_ack"),
     ("google_project_iam_audit_config", "storage_data_access"),
+    # Phase 5A.2b (infra/forecast.tf)
+    ("google_storage_bucket_iam_policy", "forward"),
+    ("google_pubsub_topic_iam_member", "forecast_publish"),
+    ("google_pubsub_subscription_iam_member", "forecast_drain"),
+    ("google_pubsub_topic_iam_member", "forecast_dead_letter_forward"),
+    ("google_pubsub_subscription_iam_member", "forecast_dead_letter_ack"),
+    ("google_storage_bucket_iam_member", "build_source_reader"),
+    ("google_artifact_registry_repository_iam_member", "build_push"),
+    ("google_project_iam_member", "build_logs"),
+    ("google_cloud_run_v2_job_iam_member", "scheduler"),
 }
 
 SA_MEMBER = "serviceAccount:${google_service_account.sa[each.value.sa].email}"
@@ -241,7 +257,58 @@ EXPECTED_IAM_BODIES: dict[tuple[str, str], Body] = {
         "service": "storage.googleapis.com",
         "audit_log_config": [{"log_type": "DATA_READ"}, {"log_type": "DATA_WRITE"}],
     },
+    ("google_storage_bucket_iam_policy", "forward"): {
+        "bucket": "${google_storage_bucket.forward.name}",
+        "policy_data": "${data.google_iam_policy.forward.policy_data}",
+    },
+    ("google_pubsub_topic_iam_member", "forecast_publish"): {
+        "topic": "${google_pubsub_topic.forecasts.name}",
+        "role": "roles/pubsub.publisher",
+        "member": 'serviceAccount:${google_service_account.sa["forecaster"].email}',
+    },
+    ("google_pubsub_subscription_iam_member", "forecast_drain"): {
+        "subscription": "${google_pubsub_subscription.forecasts_governance.name}",
+        "role": "roles/pubsub.subscriber",
+        "member": 'serviceAccount:${google_service_account.sa["governance"].email}',
+    },
+    ("google_pubsub_topic_iam_member", "forecast_dead_letter_forward"): {
+        "topic": "${google_pubsub_topic.forecasts_dead.name}",
+        "role": "roles/pubsub.publisher",
+        "member": "${local.pubsub_service_agent}",
+    },
+    ("google_pubsub_subscription_iam_member", "forecast_dead_letter_ack"): {
+        "subscription": "${google_pubsub_subscription.forecasts_governance.name}",
+        "role": "roles/pubsub.subscriber",
+        "member": "${local.pubsub_service_agent}",
+    },
+    ("google_storage_bucket_iam_member", "build_source_reader"): {
+        "bucket": "${google_storage_bucket.build_source.name}",
+        "role": "roles/storage.objectViewer",
+        "member": 'serviceAccount:${google_service_account.sa["build"].email}',
+    },
+    ("google_artifact_registry_repository_iam_member", "build_push"): {
+        "location": "${google_artifact_registry_repository.jobs.location}",
+        "repository": "${google_artifact_registry_repository.jobs.name}",
+        "role": "roles/artifactregistry.writer",
+        "member": 'serviceAccount:${google_service_account.sa["build"].email}',
+    },
+    ("google_project_iam_member", "build_logs"): {
+        "project": "${var.project_id}",
+        "role": "roles/logging.logWriter",
+        "member": 'serviceAccount:${google_service_account.sa["build"].email}',
+    },
+    ("google_cloud_run_v2_job_iam_member", "scheduler"): {
+        "for_each": "${local.deployed_forecast_jobs}",
+        "name": "${google_cloud_run_v2_job.forecast[each.key].name}",
+        "location": "${var.region}",
+        "role": "roles/run.invoker",
+        "member": 'serviceAccount:${google_service_account.sa["scheduler"].email}',
+    },
 }
+
+
+def test_every_allowed_iam_resource_has_a_pinned_body() -> None:
+    assert set(EXPECTED_IAM_BODIES) == ALLOWED_IAM
 
 
 def test_every_iam_resource_is_on_the_allowlist() -> None:
@@ -299,6 +366,14 @@ EXPECTED_FIRESTORE_ACCESS = {
         "db": "control",
     },
     "ops-control-viewer": {"sa": "svc-ops", "role": "roles/datastore.viewer", "db": "control"},
+    **{
+        f"{name}-control-viewer": {"sa": sa, "role": "roles/datastore.viewer", "db": "control"}
+        for name, sa in (
+            ("governance", "governance"),
+            ("forecaster", "forecaster"),
+            ("ingest", "svc-ingest"),
+        )
+    },
 }
 
 EXPECTED_AUDIT_ACCESS = {
@@ -379,13 +454,16 @@ def test_audit_bucket_grants_are_exactly_the_expected_ones() -> None:
 
 def test_project_iam_needs_a_condition_on_every_member() -> None:
     for (t, n), b in resources().items():
+        if (t, n) == ("google_project_iam_member", "build_logs"):
+            continue  # write-only build logs; body pinned above (Phase 5A.2b)
         if t == "google_project_iam_member":
             assert b.get("condition"), f"{t}.{n} has no condition"
 
 
 # ------------------------------------------------------------------ protection
 
-BUCKETS = ("research_lake", "audit_log", "audit_head", "governance_ledger", "holdout")
+BUCKETS = ("research_lake", "audit_log", "audit_head", "governance_ledger", "holdout",
+           "forward", "build_source")  # fmt: skip
 
 
 @pytest.mark.parametrize("name", BUCKETS)
@@ -441,18 +519,16 @@ EXPECTED_APIS = [
     "logging.googleapis.com",
     "policytroubleshooter.googleapis.com",
     "pubsub.googleapis.com",
+    "run.googleapis.com",
+    "cloudscheduler.googleapis.com",
+    "artifactregistry.googleapis.com",
+    "cloudbuild.googleapis.com",
 ]
 
 
 def test_enabled_apis_are_exactly_the_expected_ones() -> None:
     listed = ", ".join(f'"{a}"' for a in EXPECTED_APIS)
     assert local("apis") == f"${{toset([{listed}])}}"
-
-
-def test_scheduler_and_run_apis_not_enabled() -> None:
-    apis = local("apis")
-    assert "cloudscheduler.googleapis.com" not in apis
-    assert "run.googleapis.com" not in apis
 
 
 def test_research_lake_deletes_only_noncurrent_versions_after_30_days() -> None:
@@ -572,13 +648,18 @@ def test_impersonation_only_for_the_owner_and_research_only_during_the_wall_test
     assert "^user:" in str(body_var("owner_member")["validation"])
 
 
-def test_pubsub_is_the_submissions_topic_and_its_dead_letter_only() -> None:
+def test_pubsub_is_the_two_queues_and_their_dead_letters_only() -> None:
     ps = {k for k in resources() if k[0].startswith("google_pubsub") and "_iam_" not in k[0]}
     assert ps == {("google_pubsub_topic", "submissions"),
                   ("google_pubsub_subscription", "submissions_governance"),
                   ("google_pubsub_topic", "submissions_dead"),
-                  ("google_pubsub_subscription", "submissions_dead_hold")}  # fmt: skip
-    for name in ("submissions_governance", "submissions_dead_hold"):
+                  ("google_pubsub_subscription", "submissions_dead_hold"),
+                  ("google_pubsub_topic", "forecasts"),
+                  ("google_pubsub_subscription", "forecasts_governance"),
+                  ("google_pubsub_topic", "forecasts_dead"),
+                  ("google_pubsub_subscription", "forecasts_dead_hold")}  # fmt: skip
+    for name in ("submissions_governance", "submissions_dead_hold", "forecasts_governance",
+                 "forecasts_dead_hold"):  # fmt: skip
         sub = body("google_pubsub_subscription", name)
         for forbidden in ("push_config", "bigquery_config", "cloud_storage_config"):
             assert forbidden not in sub
@@ -633,7 +714,7 @@ def test_audit_log_creators_are_confined_to_their_own_prefix() -> None:
 def test_governance_buckets_retain_365_days_unlocked_with_soft_delete() -> None:
     assert local("governance_retention_seconds") == "${365 * 24 * 60 * 60}"
     assert local("governance_soft_delete_seconds") == "${30 * 24 * 60 * 60}"
-    for name in ("governance_ledger", "holdout"):
+    for name in ("governance_ledger", "holdout", "forward"):
         b = body("google_storage_bucket", name)
         assert b["retention_policy"] == [
             {"retention_period": "${local.governance_retention_seconds}", "is_locked": False}

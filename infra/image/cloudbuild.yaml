@@ -1,0 +1,13 @@
+# Started by the owner only (RUNBOOK). Builds and pushes; it deploys nothing.
+# Runs as kst-build, never a default Cloud Build or Compute account.
+serviceAccount: projects/$PROJECT_ID/serviceAccounts/kst-build@$PROJECT_ID.iam.gserviceaccount.com
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args: [build, --file, infra/image/Dockerfile, --tag, "${_IMAGE}:${_COMMIT}", .]
+images: ["${_IMAGE}:${_COMMIT}"]
+substitutions:
+  _IMAGE: us-central1-docker.pkg.dev/${PROJECT_ID}/kestrel-jobs/forecast
+timeout: 1200s
+options:
+  logging: CLOUD_LOGGING_ONLY
+  dynamicSubstitutions: true

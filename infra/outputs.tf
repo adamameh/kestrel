@@ -40,3 +40,11 @@ output "holdout_bucket" {
 output "submissions_topic" {
   value = google_pubsub_topic.submissions.name
 }
+
+output "forecast_jobs" {
+  description = "Cloud Run job -> service account and image."
+  value = { for k, j in google_cloud_run_v2_job.forecast : j.name => {
+    service_account = j.template[0].template[0].service_account
+    image           = j.template[0].template[0].containers[0].image
+  } }
+}

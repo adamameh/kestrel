@@ -54,3 +54,26 @@ variable "alert_email" {
     error_message = "alert_email must be an email address or empty."
   }
 }
+
+variable "forecast_image_digest" {
+  description = "Phase 5A.2b: digest of the forecast image printed by the build. Empty = no jobs (first apply). Changing it is how a new version is deployed."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.forecast_image_digest == "" || can(regex("^sha256:[0-9a-f]{64}$", var.forecast_image_digest))
+    error_message = "forecast_image_digest must be empty or sha256:<64 hex>; tags are not accepted."
+  }
+}
+
+variable "forecast_schedules_live" {
+  description = "Phase 5A.2b: unpause ingest, govern and forecast, and arm the silence alert. Only after the go-live checklist (RUNBOOK)."
+  type        = bool
+  default     = false
+}
+
+variable "forecast_digest_live" {
+  description = "Phase 5A.2b: unpause the Slack digest. Only after the owner approved the DRY RUN post."
+  type        = bool
+  default     = false
+}

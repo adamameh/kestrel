@@ -20,6 +20,10 @@ locals {
     "orchestrator-runtime-user"   = { sa = "orchestrator", role = "roles/datastore.user", db = "runtime" }
     "orchestrator-control-viewer" = { sa = "orchestrator", role = "roles/datastore.viewer", db = "control" }
     "ops-control-viewer"          = { sa = "svc-ops", role = "roles/datastore.viewer", db = "control" }
+    # Phase 5A.2b: the forecast jobs read the kill switches; nobody writes them.
+    "governance-control-viewer" = { sa = "governance", role = "roles/datastore.viewer", db = "control" }
+    "forecaster-control-viewer" = { sa = "forecaster", role = "roles/datastore.viewer", db = "control" }
+    "ingest-control-viewer"     = { sa = "svc-ingest", role = "roles/datastore.viewer", db = "control" }
   }
 
   audit_retention_seconds   = 90 * 24 * 60 * 60 # 90 days, NOT locked (lock decision before Phase 11)

@@ -14,13 +14,17 @@ locals {
     "logging.googleapis.com",
     "policytroubleshooter.googleapis.com", # read-only IAM checks (Phase 3C follow-up)
     "pubsub.googleapis.com",               # research -> governance submissions (Phase 4E)
+    "run.googleapis.com",                  # forecast jobs (Phase 5A.2b); no services
+    "cloudscheduler.googleapis.com",
+    "artifactregistry.googleapis.com",
+    "cloudbuild.googleapis.com",
   ])
 
   # One least-privilege identity per service and per agent team (CLAUDE.md).
   # IAM is added only with the phase that needs it. Phase 3A: secret-level
   # secretAccessor members only (see the reader resource). Phase 3C: bucket-level
   # audit grants and Firestore grants conditioned on one database (safety_stores.tf).
-  # No unconditioned project-level IAM.
+  # No unconditioned project-level IAM, except write-only build logs (forecast.tf).
   service_accounts = {
     "svc-ingest"         = "Ingest service"
     "svc-executor"       = "Deterministic executor (paper). Only identity that will read broker keys."
@@ -36,6 +40,9 @@ locals {
     "team-opportunities" = "Opportunities Team agents (scout mode only)"
     "governance"         = "Owns validation harness, trial registry, holdout, audit log, budgets (separation of duties)"
     "promotion"          = "Promotion job: the ONLY reader of the sealed holdout bucket (Phase 4E). No other grant."
+    "forecaster"         = "Forecast job: publishes to the forecast topic only. Cannot write the ledger."
+    "scheduler"          = "Cloud Scheduler: starts the forecast jobs as configured, nothing else."
+    "build"              = "Cloud Build: pushes job images. Deploys nothing."
   }
 
   # Secret Manager entries: NAMES ONLY. No versions/values are created here.
@@ -145,5 +152,3 @@ resource "google_storage_bucket" "research_lake" {
 
   depends_on = [google_project_service.apis]
 }
-
-# Deferred to Phase 3B: BigQuery dataset, Pub/Sub topics, Cloud Run, Scheduler.
