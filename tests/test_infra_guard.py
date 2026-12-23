@@ -122,12 +122,31 @@ FORBIDDEN_PREFIXES = (
     "google_bigquery",
     "google_secret_manager_secret_version",
     "google_service_account_key",
+    "google_storage_hmac_key",
+    "google_iam_workload_identity",
 )
 FORBIDDEN_SUBSTRINGS = ("_acl", "access_control")
 
 
 def test_no_serving_resources_no_secret_values_no_keys() -> None:
     assert [t for t, _ in resources() if t.startswith(FORBIDDEN_PREFIXES)] == []
+
+
+def test_every_resource_type_is_known_and_nothing_hides_outside_the_files_read() -> None:
+    assert {t for t, _ in resources() if not IAM_RE.match(t)} == {
+        "google_artifact_registry_repository", "google_cloud_run_v2_job",
+        "google_cloud_scheduler_job", "google_firestore_database",
+        "google_monitoring_alert_policy", "google_monitoring_notification_channel",
+        "google_project_service", "google_pubsub_subscription", "google_pubsub_topic",
+        "google_secret_manager_secret", "google_service_account", "google_storage_bucket",
+    }  # fmt: skip
+    assert not list(INFRA.rglob("*.tf.json"))
+    assert {p.parent for p in INFRA.rglob("*.tf") if ".terraform" not in p.parts} == {INFRA}
+    blocks = {k for doc in _docs() for k in doc if not k.startswith("__")}
+    assert blocks == {"terraform", "provider", "variable", "locals", "resource", "data",
+                      "output", "moved", "removed"}  # fmt: skip  # no module, no import
+    providers = {unq(k) for doc in _docs() for b in doc.get("provider", []) for k in b}
+    assert providers == {"google"}
 
 
 def test_no_acl_resources() -> None:
@@ -141,7 +160,7 @@ def test_no_public_principals(principal: str) -> None:
 
 # ------------------------------------------------------------------ IAM allowlist
 
-IAM_RE = re.compile(r"^google_.*_iam_")
+IAM_RE = re.compile(r"^google_(.*_)?iam_")
 
 ALLOWED_IAM = {
     ("google_secret_manager_secret_iam_member", "reader"),
@@ -325,6 +344,8 @@ def test_iam_regex_catches_every_iam_kind() -> None:
         "google_service_account_iam_member",
         "google_firestore_database_iam_member",
         "google_organization_iam_member",
+        "google_iam_deny_policy",
+        "google_iam_workload_identity_pool",
     ):
         assert IAM_RE.match(t)
 
@@ -372,6 +393,7 @@ EXPECTED_FIRESTORE_ACCESS = {
             ("governance", "governance"),
             ("forecaster", "forecaster"),
             ("ingest", "svc-ingest"),
+            ("alerts", "svc-alerts"),
         )
     },
 }
@@ -413,11 +435,12 @@ def test_trading_keys_readable_only_by_executor() -> None:
     assert readers == {"svc-executor"}
 
 
-def test_alerts_sa_reads_only_the_webhook_and_has_no_other_grant() -> None:
+def test_alerts_sa_reads_only_the_webhook_and_the_kill_switches() -> None:
     assert {n for n, r in local("secrets").items() if r == "svc-alerts"} == {
         "kestrel-slack-alerts-webhook"
     }
-    assert "svc-alerts" not in {v["sa"] for v in EXPECTED_FIRESTORE_ACCESS.values()}
+    firestore = [v for v in EXPECTED_FIRESTORE_ACCESS.values() if v["sa"] == "svc-alerts"]
+    assert firestore == [{"sa": "svc-alerts", "role": "roles/datastore.viewer", "db": "control"}]
     assert "svc-alerts" not in {v["sa"] for v in EXPECTED_AUDIT_ACCESS.values()}
 
 

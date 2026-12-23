@@ -50,6 +50,7 @@ __all__ = [
     "record_missed",
     "run_daily",
     "settle",
+    "void_closed_days",
 ]
 
 ACTOR: Final = "forecast-job"
@@ -102,19 +103,24 @@ def _missing(
     have = {(e.body["version"], e.body["data_session"]) for e in entries if e.kind == "batch"}
     known = [(e.timestamp, FrozenForecaster.model_validate(e.body))
              for e in entries if e.kind == "version"]  # fmt: skip
+    closed = ledger.voided()
+    void = ledger.void()  # returns an exclusion removed: they do not count as history
     lock = timedelta(minutes=ledger.plan.lock_minutes)
     out: dict[date, list[FrozenForecaster]] = {}
     n, day = -1, first
     while known and day <= calendar.exchange_date(now):
         s = calendar.session_on(day)
         day += timedelta(days=1)
-        if s is None:
+        if s is None or s.day in closed:
             continue
         n += 1
         end = s.close_utc + lock
         if now <= end:
             continue
-        gone = [f for t, f in known if t <= end and n >= f.min_history
+        lost = {sym: sum(x == sym and first < d <= s.day for x, d in void)
+                for sym in {x for x, _ in void}}  # fmt: skip
+        gone = [f for t, f in known if t <= end
+                and n - max(lost.get(sym, 0) for sym in f.fits) >= f.min_history
                 and (f.version, s.day.isoformat()) not in have]  # fmt: skip
         if gone:
             out[s.day] = gone
@@ -141,14 +147,41 @@ def record_missed(  # noqa: PLR0913 - keyword-only wiring
     reason: Callable[[date], MissedReason],
     actor: str = ACTOR,
 ) -> list[Missed]:
-    """Write every missed session not yet in the ledger, oldest first."""
+    """Write every missed session not yet in the ledger, oldest first. A day newer than
+    the calendar waits: the exchange may not have opened, and an entry is permanent."""
+    on = ledger.calendar_on
     known = {m.data_session for m in ledger.missed()}
     out = []
     for day, fs in sorted(_missing(ledger, calendar, first, now).items()):
-        if day not in known:
+        if day not in known and (on is None or day <= on):
             m = Missed(data_session=day, reason=reason(day), versions=tuple(f.version for f in fs))
-            ledger.record_missed(actor=actor, missed=m)
+            try:
+                ledger.record_missed(actor=actor, missed=m)
+            except ForecastRefused:
+                if day not in {x.data_session for x in ledger.missed()}:
+                    raise
+                continue  # an overlapping run recorded it first
             out.append(m)
+    return out
+
+
+def void_closed_days(ledger: ForecastLedger, calendar: MarketCalendar) -> list[date]:
+    """Void every past target day on which, by a calendar fetched on or after it, the
+    exchange never opened."""
+    on = ledger.calendar_on
+    if on is None:
+        return []
+    open_ = {b.target_session for b in ledger.batches()} - ledger.voided()
+    out = []
+    for day in sorted(d for d in open_ - set(ledger.resolutions()) if d <= on):
+        if calendar.session_on(day) is None:
+            try:
+                ledger.record_void(actor=ACTOR, session=day)
+            except ForecastRefused:
+                if day not in ledger.voided():
+                    raise
+                continue  # an overlapping run voided it first
+            out.append(day)
     return out
 
 

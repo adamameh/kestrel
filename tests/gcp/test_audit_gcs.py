@@ -8,8 +8,11 @@ import io
 import json
 import threading
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
+from google.api_core import exceptions as gexc
 from tests.gcp.fakes import FakeObjectStore
 
 from kestrel_core.audit import GENESIS_HASH, InMemoryAuditLog
@@ -19,6 +22,7 @@ from kestrel_core.errors import AuditIntegrityError, AuditUnavailable, Halted
 from kestrel_core.kill_switch import GLOBAL_SCOPE, ActionKind, InMemoryKillSwitchStore, KillSwitches
 from kestrel_gcp.audit_gcs import (
     GcsAuditLog,
+    GcsObjectStore,
     HeadCheckpointStore,
     verify_against_checkpoint,
 )
@@ -266,3 +270,35 @@ def test_sink_failure_blocks_risk_adding_actions(
     ks = KillSwitches(InMemoryKillSwitchStore({GLOBAL_SCOPE: False, "trading": False}), log)
     with pytest.raises((AuditUnavailable, Halted)):
         ks.guard(kind, team="trading", actor="executor")
+
+
+class _Blob:
+    def __init__(self, stored: bytes | None, error: str) -> None:
+        self.stored, self.error = stored, error
+
+    def upload_from_string(self, *_a: object, **kw: object) -> None:
+        assert kw["if_generation_match"] == 0
+        cls: Any = getattr(gexc, self.error)
+        raise cls("probe")
+
+    def download_as_bytes(self, **_k: object) -> bytes:
+        if self.stored is None:
+            cls: Any = gexc.NotFound
+            raise cls("probe")
+        return self.stored
+
+
+def _store(stored: bytes | None, error: str) -> GcsObjectStore:
+    bucket: Any = SimpleNamespace(blob=lambda _name: _Blob(stored, error))
+    return GcsObjectStore(bucket)
+
+
+@pytest.mark.parametrize("error", ["PreconditionFailed", "Forbidden"])
+def test_creating_an_object_that_exists_is_false_whatever_google_calls_it(error: str) -> None:
+    """A create-only account may get 403 (it cannot replace) instead of 412."""
+    assert _store(b"first", error).create("x", b"second") is False
+
+
+def test_a_real_permission_error_on_create_is_raised() -> None:
+    with pytest.raises(gexc.Forbidden):
+        _store(None, "Forbidden").create("x", b"data")

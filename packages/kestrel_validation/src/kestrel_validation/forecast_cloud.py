@@ -14,7 +14,8 @@ Missing or unreadable counts as halted.
 
 Everything written to the forward bucket is create-only:
 ``state/{day}/ready.json``, ``state/{day}/done-{version}.json``,
-``state/{day}/halted.json``, ``state/{day}/closed.json``, ``scoreboard/{day}.json``.
+``state/{day}/halted.json``, ``state/{day}/closed.json``, ``scoreboard/{day}.json``,
+``state/{day}/alerted-{kind}.json`` (an alert that must not repeat every ten minutes).
 Both passes may run any number of times; idle ones leave before opening the ledger.
 """
 
@@ -35,7 +36,7 @@ from kestrel_lake.snapshot import (
     SnapshotManifest,
     SnapshotObjects,
     fetch_snapshot,
-    latest_manifest,
+    latest_calendar,
     read_manifest,
 )
 from kestrel_models.base import DailySeries, FitError
@@ -51,6 +52,7 @@ from kestrel_validation.forecast_daily import (
     open_session,
     record_missed,
     settle,
+    void_closed_days,
 )
 from kestrel_validation.forecast_data import ForwardInputs
 from kestrel_validation.forecast_intake import decide_unless_halted
@@ -92,13 +94,15 @@ class Governance:
     """What the governance pass is given by its entry point."""
 
     objects: SnapshotObjects  # the forward bucket
-    ledger: Callable[[MarketCalendar, Inputs, Fault], ForecastLedger]
+    # (calendar, the day it was fetched, inputs, fault rule) -> the official ledger
+    ledger: Callable[[MarketCalendar, date, Inputs, Fault], ForecastLedger]
     switches: KillSwitches
     drain: Callable[[Decide], str | None]  # returns why it stopped early, if it did
     clock: Callable[[], datetime]
     first: date
     lock_minutes: int
     exclusions: Sequence[ExclusionRequest]
+    expected: frozenset[str]  # the frozen versions that must all be registered to start
     render: Callable[[ForecastLedger, DailyReport, datetime], str]
     alert: Alert
     workdir: Path  # empty, private to this run
@@ -112,15 +116,24 @@ def _no_fault(symbol: str, day: date) -> str | None:  # noqa: ARG001 - protocol 
     raise FitError(f"no snapshot for {day}")
 
 
+def _alert_once(g: Governance, day: date, kind: str, message: str) -> int:
+    """1 and an alert the first time for ``day``; 0 after. Alerts before marking: a crash
+    in between repeats the alert, it never loses it."""
+    if g.objects.read(_state(day, f"alerted-{kind}")) is not None:
+        return 0
+    g.alert(kind, message)
+    g.objects.create(_state(day, f"alerted-{kind}"), b"{}")
+    return 1
+
+
 def govern_pass(g: Governance) -> int:
     """0 = nothing wrong (often nothing to do), 1 = something needs the owner."""
     now = g.clock()
     today = MarketCalendar.exchange_date(now)
-    latest = latest_manifest(g.objects, today)
-    if latest is None:
-        g.alert("no_calendar", "no snapshot in the last 14 days: nothing can be decided")
-        return 1
-    cal = latest.calendar()
+    known = latest_calendar(g.objects, today)
+    if known is None:
+        return _alert_once(g, today, "no_calendar", "no recent calendar: nothing can be decided")
+    cal = known.calendar
     s = cal.session_on(today)  # raises if the stored calendar does not reach today
     if s is None or now < data_ready_at(s) or g.objects.read(_state(today, "closed")) is not None:
         return 0
@@ -132,16 +145,42 @@ def govern_pass(g: Governance) -> int:
         if in_time and g.objects.create(_state(today, "halted"), body):
             g.alert("halted", f"forecasting is halted: no forecast from {today}")
 
-    snap = latest if latest.session == today else None
+    snap = known.snapshot if known.fetched_on == today else None
     if snap is None and now <= s.close_utc + timedelta(minutes=g.lock_minutes):
         return 0  # ingest has not delivered yet; there is nothing to settle or accept
     if snap is None:
-        ledger = g.ledger(cal, _no_data, _no_fault)
+        ledger = g.ledger(cal, known.fetched_on, _no_data, _no_fault)
     else:
         fetch_snapshot(g.objects, snap, g.workdir)
         data = ForwardInputs(g.workdir)
-        ledger = g.ledger(cal, data.history, data.fault)
+        ledger = g.ledger(cal, known.fetched_on, data.history, data.fault)
     return _decide(g, cal, s, snap, ledger, halted_all=halted_all)
+
+
+def _settle(
+    g: Governance, cal: MarketCalendar, s: Session, ledger: ForecastLedger, rep: DailyReport
+) -> bool:
+    """Void, score, and tell the forecaster what it needs. False if scoring failed."""
+    day, ok = s.day, True
+    try:
+        void_closed_days(ledger, cal)
+        settle(rep, ledger=ledger, calendar=cal, inputs=ForwardInputs(g.workdir).history,
+               now=g.clock(), exclusions=g.exclusions)  # fmt: skip
+    except ForecastIntegrityError:
+        raise  # the ledger is broken: stop everything
+    except Exception as exc:  # noqa: BLE001 - scoring can wait; today's forecasts cannot
+        g.alert("settle_failed", f"{day}: {type(exc).__name__}: {exc}"[:300])
+        ok = False
+    for v in ledger.voids():
+        what = f"{v.session}: the exchange did not open; every forecast for it is void"
+        _alert_once(g, v.session, "void", f"{what} (calendar of {v.calendar_fetched_on})")
+    st = issue_state(ledger, s)
+    ready = ReadyFile(
+        session=day, versions=tuple(f.version for f in st.versions),
+        excluded={k: tuple(sorted(v)) for k, v in st.excluded.items()},
+    )  # fmt: skip
+    g.objects.create(_state(day, "ready"), ready.model_dump_json().encode())
+    return ok
 
 
 def _decide(  # noqa: PLR0913 - internal step of govern_pass
@@ -153,24 +192,26 @@ def _decide(  # noqa: PLR0913 - internal step of govern_pass
     *,
     halted_all: bool,
 ) -> int:
-    day, rc = s.day, 0
-    if not ledger.versions():
-        g.alert("not_initialised", "the ledger has no registered forecaster: run init first")
-        return 1
+    day, rc, scored = s.day, 0, True
+    if not g.expected <= set(ledger.versions()) and not ledger.batches():
+        # Starting with some of them would lock the others out and miscount the trials.
+        return _alert_once(
+            g,
+            day,
+            "not_initialised",
+            "not every frozen forecaster is registered: run forecast-init",
+        )
     rep = DailyReport(session=day)
     if snap is not None and not halted_all:
-        data = ForwardInputs(g.workdir)
-        settle(rep, ledger=ledger, calendar=cal, inputs=data.history, now=g.clock(),
-               exclusions=g.exclusions)  # fmt: skip
-        st = issue_state(ledger, s)
-        ready = ReadyFile(
-            session=day, versions=tuple(f.version for f in st.versions),
-            excluded={k: tuple(sorted(v)) for k, v in st.excluded.items()},
-        )  # fmt: skip
-        g.objects.create(_state(day, "ready"), ready.model_dump_json().encode())
+        scored = _settle(g, cal, s, ledger, rep)
+        rc = 0 if scored else 1
 
     def halted() -> bool:
-        return g.switches.is_halted(FORECASTING_SCOPE)
+        if not g.switches.is_halted(FORECASTING_SCOPE):
+            return False
+        if g.objects.create(_state(day, "halted"), b"{}"):  # set since this pass began
+            g.alert("halted", f"forecasting is halted: a forecast from {day} was refused")
+        return True
 
     try:
         stopped = g.drain(lambda raw: decide_unless_halted(raw, ledger, halted))
@@ -186,9 +227,16 @@ def _decide(  # noqa: PLR0913 - internal step of govern_pass
     now = g.clock()
     if now <= s.close_utc + timedelta(minutes=g.lock_minutes):
         return rc
-    for m in record_missed(ledger, cal, g.first, now, reason=lambda d: _why(g, cal, d)):
-        g.alert("missed", f"{m.data_session}: {len(m.versions)} forecasters missed ({m.reason})")
-    if snap is None or halted_all or stopped is not None:
+    if ledger.calendar_on is not None and ledger.calendar_on < day:
+        rc |= _alert_once(g, day, "calendar_late", f"no calendar fetched on {day}: a missed "
+                          "session is recorded once a newer one arrives")  # fmt: skip
+    try:
+        record_missed(ledger, cal, g.first, now, reason=lambda d: _why(g, cal, d))
+    finally:  # also what an interrupted run recorded without telling anybody
+        for m in ledger.missed():
+            _alert_once(g, m.data_session, "missed", f"{m.data_session}: {len(m.versions)} "
+                        f"forecasters missed ({m.reason})")  # fmt: skip
+    if snap is None or stopped is not None or not scored or g.switches.is_halted():
         return rc
     rep.missed = missed_sessions(ledger, cal, g.first, now)
     text = g.render(ledger, rep, now)
@@ -233,7 +281,7 @@ def forecast_pass(  # noqa: PLR0913 - keyword-only wiring
         return rep
     rep.session = today
     if switches.is_halted(FORECASTING_SCOPE):
-        rep.problem = "forecasting is halted"
+        rep.waiting["all"] = "forecasting is halted"  # governance alerts the owner, once
         return rep
     raw = objects.read(_state(today, "ready"))
     if raw is None:

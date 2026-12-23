@@ -56,6 +56,8 @@ class World:
     cal: MarketCalendar = field(default_factory=calendar)
     broken: set[date] = field(default_factory=set)  # sessions whose data is missing
     approved: Callable[[str], bool] = lambda _v: True
+    closed: set[date] = field(default_factory=set)  # the exchange never opened (known later)
+    calendar_on: date | None = None
 
     def __post_init__(self) -> None:
         self.audit = InMemoryAuditLog(self.clock)
@@ -70,11 +72,18 @@ class World:
             clock=self.clock, audit=self.audit, calendar=self.cal, inputs=self.inputs,
             fault=lambda _s, d: "0 of 390 minutes present" if d in self.broken else None,
             plan=load_alpha_plan(), vol_cut=CUT,
-            approved=self.is_approved,
+            approved=self.is_approved, calendar_on=self.calendar_on,
         )  # fmt: skip
 
+    def learn(self, on: date, *closed: date) -> None:
+        """Reopen the ledger with the calendar as fetched on ``on``."""
+        self.closed, self.calendar_on = set(closed), on
+        specs = [SessionSpec(d, time(9, 30), time(16, 0)) for d in DAYS if d not in self.closed]
+        self.cal = MarketCalendar(StaticCalendarSource(DAYS[0], DAYS[-1], specs), fetch_days=10)
+        self.ledger = self.open()
+
     def inputs(self, symbol: str, day: date, excluded: Collection[date] = ()) -> DailySeries:
-        days = [d for d in DAYS if d <= day]
+        days = [d for d in DAYS if d <= day and d not in self.closed]
         if (set(days) - set(excluded)) & self.broken:
             raise OSError("no data")
         lost = set(excluded) | {DAYS[DAYS.index(d) + 1] for d in excluded}

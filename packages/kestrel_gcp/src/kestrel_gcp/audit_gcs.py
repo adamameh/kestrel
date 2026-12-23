@@ -77,6 +77,12 @@ class GcsObjectStore:
             )
         except gexc.PreconditionFailed:
             return False
+        except gexc.Forbidden:
+            # A create-only account may be told "no permission to replace" before "already
+            # exists". Only an object that is really there counts as existing.
+            if self.read(name) is None:
+                raise
+            return False
         return True
 
     def read(self, name: str) -> bytes | None:

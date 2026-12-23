@@ -10,6 +10,8 @@ governance entry point (``forecast-govern``). Nothing here can open the ledger.
 ``forecast --no-publish`` prints instead of publishing. ``digest --dry-run-post`` posts
 one message labelled DRY RUN for the owner to approve.
 
+``check-access --job NAME`` proves what that job's account can and cannot do.
+
 Every command first checks that it runs as its own service account, with ambient
 credentials only: this file never impersonates anyone. No orders, no LLM. A line with
 ``kestrel_alert`` in the log emails the owner; exit 1 marks the execution as failed.
@@ -28,6 +30,7 @@ from typing import Any, Final
 
 from google.cloud import storage  # type: ignore[attr-defined]  # no py.typed
 from pydantic import BaseModel, ConfigDict
+from scripts import forecast_access
 
 from kestrel_alerts.slack import AlertSink, SlackWebhookSink, load_webhook_url
 from kestrel_core.audit import InMemoryAuditLog
@@ -53,7 +56,9 @@ from kestrel_lake.forward import FORWARD_ROOT, load_forward_policy
 from kestrel_lake.snapshot import (
     SnapshotObjects,
     fetch_snapshot,
+    has_calendar,
     latest_manifest,
+    publish_calendar,
     publish_snapshot,
     read_manifest,
 )
@@ -71,7 +76,7 @@ from kestrel_validation.submissions import Outcome
 REPO: Final = Path(__file__).resolve().parents[1]
 CONFIG: Path = REPO / "config"
 MAX_REQUESTS: Final = 200  # a full year of one-minute bars is about 45 requests
-CALENDAR_AHEAD: Final = timedelta(days=30)
+CALENDAR_AHEAD: Final = timedelta(days=120)  # governance works on it through an outage
 CLOCK: Clock = SystemClock()
 
 
@@ -140,25 +145,31 @@ def _slack(cfg: CloudConfig) -> AlertSink:
 # ------------------------------------------------------------------ jobs
 def cmd_ingest(cfg: CloudConfig) -> int:
     _assert_runs_as(cfg.ingest_sa)
-    if switches(cfg).is_halted():
-        info("ingest", "global halt: nothing pulled")
-        return 0
     objects, first = forward_objects(cfg), load_forward_policy().forward_start
     now = CLOCK.now()
     today = MarketCalendar.exchange_date(now)
     if today < first or read_manifest(objects, today) is not None:
         return 0
     with _client(cfg.project) as client:
+        ahead = today + CALENDAR_AHEAD
+        if not has_calendar(objects, today):
+            # Also on closed days and under a halt: only a calendar fetched on the day can
+            # tell a missed session from a day the exchange did not open.
+            asked = CLOCK.now()  # before asking: it proves nothing about a later day
+            specs = fetch_sessions(client, first, ahead)
+            publish_calendar(objects, calendar_snapshot(first, ahead, specs), asked)
+        if switches(cfg).is_halted():
+            info("ingest", "global halt: no market data pulled")
+            return 0
         s = MarketCalendar(AlpacaCalendarSource(client)).session_on(today)
         if s is None or now < data_ready_at(s):
             return 0
         # Start from the last snapshot, so earlier rows are kept and merged, never lost.
-        before = latest_manifest(objects, today, search_days=45)
+        before = latest_manifest(objects, today)
         if before is not None:
             fetch_snapshot(objects, before, FORWARD_ROOT)
         run_download(client, FORWARD_ROOT, symbols=list(SYMBOLS), start=first, end=today,
                      feed="sip", now=CLOCK.now)  # fmt: skip
-        ahead = today + CALENDAR_AHEAD
         cal = calendar_snapshot(first, ahead, fetch_sessions(client, first, ahead))
     data = ForwardInputs(FORWARD_ROOT)
     faults = {x: f for x in SYMBOLS if (f := data.fault(x, today)) is not None}
@@ -194,6 +205,9 @@ def cmd_forecast(cfg: CloudConfig, *, publish: bool) -> int:
 
 def cmd_digest(cfg: CloudConfig, *, dry_run_post: bool) -> int:
     _assert_runs_as(cfg.alerts_sa)
+    if switches(cfg).is_halted():
+        info("digest", "global halt: nothing posted")
+        return 0
     objects = forward_objects(cfg)
     today = MarketCalendar.exchange_date(CLOCK.now())
     sent = f"digest_sent/{today.isoformat()}.json"
@@ -217,12 +231,38 @@ def cmd_digest(cfg: CloudConfig, *, dry_run_post: bool) -> int:
     return 0
 
 
+def cmd_check_access(cfg: CloudConfig, name: str) -> int:
+    accounts: dict[str, tuple[forecast_access.Job, str]] = {
+        "ingest": ("ingest", cfg.ingest_sa),
+        "forecast": ("forecast", cfg.forecaster_sa),
+        "digest": ("digest", cfg.alerts_sa),
+    }
+    job, account = accounts[name]
+    _assert_runs_as(account)
+    return forecast_access.run(job, access_cloud(cfg), info)
+
+
+def access_cloud(cfg: CloudConfig) -> forecast_access.Cloud:
+    p = cfg.project
+    return forecast_access.GcpCloud(p, load_settings().gcp_region, {
+        ("bucket", "forward"): cfg.forward_bucket,
+        ("bucket", "ledger"): f"{p}-kestrel-governance-ledger",
+        ("bucket", "holdout"): f"{p}-kestrel-holdout",
+        ("bucket", "head"): f"{p}-kestrel-audit-head",
+        ("topic", "forecasts"): cfg.forecast_topic,
+        ("topic", "submissions"): "kestrel-trial-submissions",
+        ("subscription", "forecasts"): cfg.forecast_subscription,
+    })  # fmt: skip
+
+
 def _parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description="Official forecast jobs (Cloud Run only).")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("ingest")
     sub.add_parser("forecast").add_argument("--no-publish", action="store_true")
     sub.add_parser("digest").add_argument("--dry-run-post", action="store_true")
+    access = sub.add_parser("check-access")
+    access.add_argument("--job", choices=("ingest", "forecast", "digest"), required=True)
     return ap
 
 
@@ -234,6 +274,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "ingest": lambda: cmd_ingest(cfg),
         "forecast": lambda: cmd_forecast(cfg, publish=not args.no_publish),
         "digest": lambda: cmd_digest(cfg, dry_run_post=args.dry_run_post),
+        "check-access": lambda: cmd_check_access(cfg, args.job),
     }
     try:
         return jobs[args.cmd]()

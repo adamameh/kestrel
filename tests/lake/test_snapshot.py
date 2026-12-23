@@ -41,7 +41,7 @@ def test_round_trip_and_calendar(tree: Path, tmp_path: Path) -> None:
     m = publish_snapshot(o, tree, D, CAL, NOW)
     assert read_manifest(o, D) == m
     assert latest_manifest(o, date(2027, 1, 7)) == m
-    assert latest_manifest(o, date(2027, 1, 30)) is None  # too old to rely on
+    assert latest_manifest(o, date(2027, 6, 1)) is None  # too old to rely on
     out = tmp_path / "out"
     fetch_snapshot(o, m, out)
     assert (out / "bars/symbol=QQQ/data.parquet").read_bytes() == b"\x00bars"

@@ -21,6 +21,7 @@ import hashlib
 import json
 import math
 import os
+import time
 from collections.abc import Callable, Collection, Sequence
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -39,6 +40,7 @@ from pydantic import (
 from kestrel_core.audit import GENESIS_HASH, AuditLog
 from kestrel_core.clock import Clock
 from kestrel_core.domain_types import UtcDatetime
+from kestrel_core.errors import CalendarDataError
 from kestrel_core.market_calendar import MarketCalendar, Session
 from kestrel_lake.holdout import load_policy
 from kestrel_models.base import DailySeries, FitError
@@ -63,6 +65,7 @@ __all__ = [
     "MissedReason",
     "Outcome",
     "Resolution",
+    "Void",
     "forecast_store",
     "load_alpha_plan",
     "load_exclusions",
@@ -70,6 +73,7 @@ __all__ = [
 ]
 
 PREFIX: Final = "forecasts/"
+HEAD_WAITS_S: tuple[float, ...] = (0.5, 1.0, 2.0)
 CHECKPOINT: Final = "ledgers/forecasts-head.json"
 ALPHA_PATH: Path = (
     Path(__file__).resolve().parents[4] / "config" / "governance" / "forecast_alpha.json"
@@ -249,10 +253,22 @@ class Missed(BaseModel):
     versions: tuple[str, ...] = Field(min_length=1)
 
 
-Kind = Literal["ladder", "version", "batch", "resolution", "checkpoint", "exclusion", "missed"]
+class Void(BaseModel):
+    """A day forecasts were made for on which the exchange never opened (owner, 5A.2b).
+    It names no forecaster: it applies to every forecast for that day alike. They stay in
+    the ledger, are never scored, and the day is neither missed nor a checkpoint day."""
+
+    model_config = _FROZEN
+    session: date
+    calendar_fetched_on: date
+
+
+Kind = Literal["ladder", "version", "batch", "resolution", "checkpoint", "exclusion", "missed",
+               "void"]  # fmt: skip
 _BODY: Final[dict[str, type[BaseModel]]] = {
     "ladder": LadderRun, "version": FrozenForecaster, "batch": Batch, "resolution": Resolution,
     "checkpoint": CheckpointRun, "exclusion": Exclusion, "missed": Missed,
+    "void": Void,
 }  # fmt: skip
 
 
@@ -348,17 +364,31 @@ class ForecastLedger:
         plan: AlphaPlan,
         vol_cut: dict[str, float],
         approved: Callable[[str], bool],
+        calendar_on: date | None = None,
     ) -> None:
-        """``approved(version)``: is this exact version one the owner reviewed in git?"""
+        """``calendar_on``: the exchange date the calendar was fetched (None: a local
+        rehearsal, which can void nothing). ``approved(version)``: is this exact version
+        one the owner reviewed in git?"""
         self._store, self._anchor, self._clock = store, anchor, clock
         self._audit, self._cal, self._inputs, self._fault = audit, calendar, inputs, fault
         self.plan, self.vol_cut, self._approved = plan, dict(vol_cut), approved
+        self.calendar_on = calendar_on
 
     # ------------------------------------------------------------- reading
     def entries(self) -> list[ForecastEntry]:
         out = self._store.entries()
+        for pause in HEAD_WAITS_S:
+            if not self._one_ahead(out):
+                break
+            time.sleep(pause)  # an overlapping run may be between its entry and checkpoint
+            out = self._store.entries()
         self._check_head(out)
         return out
+
+    def _one_ahead(self, cur: Sequence[ForecastEntry]) -> bool:
+        if not cur:
+            return False
+        return self._anchor.read() == (cur[-2].hash if len(cur) > 1 else None)
 
     def _check_head(self, cur: Sequence[ForecastEntry]) -> None:
         head = cur[-1].hash if cur else None
@@ -400,9 +430,9 @@ class ForecastLedger:
         return sum(len(v.targets) for v in self.versions().values())
 
     # ----------------------------------------------------------- appending
-    def _append(
+    def _append(  # noqa: PLR0913, PLR0917 - internal
         self, actor: str, kind: Kind, body: BaseModel, check: Check,
-        deadline: datetime | None = None,
+        deadline: datetime | None = None, note: dict[str, JsonValue] | None = None,
     ) -> ForecastEntry:  # fmt: skip
         data = body.model_dump(mode="json")
 
@@ -419,14 +449,16 @@ class ForecastLedger:
             return tmp.model_copy(update={"hash": tmp.compute_hash()})
 
         def commit(e: ForecastEntry) -> None:
-            self._note(actor, kind, {"seq": e.seq, "hash": e.hash}, "recorded")
+            self._note(actor, kind, {"seq": e.seq, "hash": e.hash, **(note or {})}, "recorded")
             self._anchor.write(e.seq, e.hash, self._clock.now())
 
         try:
             return self._store.append(build, commit)
         except ForecastRefused as exc:
             digest = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
-            self._note(actor, kind, {"body_sha256": digest}, f"refused: {exc}"[:256])
+            self._note(
+                actor, kind, {"body_sha256": digest, **(note or {})}, f"refused: {exc}"[:256]
+            )
             raise
 
     def _note(self, actor: str, kind: str, inputs: dict[str, JsonValue], outcome: str) -> None:
@@ -473,7 +505,7 @@ class ForecastLedger:
         def check(cur: Sequence[ForecastEntry], now: datetime) -> None:
             self._check_batch(cur, batch, now)
 
-        s = self._cal.session_on(batch.data_session)
+        s = self._session(batch.data_session)
         lock = None if s is None else s.close_utc + timedelta(minutes=self.plan.lock_minutes)
         return self._append(actor, "batch", batch, check, lock)
 
@@ -481,9 +513,9 @@ class ForecastLedger:
         f = _versions(cur).get(b.version)
         if f is None or f.forecaster_id != b.forecaster_id:
             raise ForecastRefused("unregistered forecaster version")
-        s = self._cal.session_on(b.data_session)
+        s = self._session(b.data_session)
         if s is None:
-            raise ForecastRefused(f"{b.data_session} is not a session")
+            raise ForecastRefused(f"{b.data_session} is not a known session")
         if b.data_cutoff != s.close_utc:
             raise ForecastRefused("data cutoff is not the regular-session close")
         if not s.close_utc <= b.issued_at <= now:
@@ -510,6 +542,14 @@ class ForecastLedger:
                                       ) from exc  # fmt: skip
             if any(not math.isclose(own[t], x, rel_tol=1e-9) for t, x in b.values[sym].items()):
                 raise ForecastRefused(f"{sym}: values are not the registered model's forecast")
+
+    def _session(self, day: date) -> Session | None:
+        """For a date somebody claims: one outside the calendar is refused, not an error,
+        so a forged message cannot stop the queue."""
+        try:
+            return self._cal.session_on(day)
+        except CalendarDataError:
+            return None
 
     def next_session(self, s: Session) -> Session:
         return session_after(self._cal, s)
@@ -547,10 +587,46 @@ class ForecastLedger:
             if s is None or now < self.final_at(s):
                 raise ForecastRefused("not final: the next session has not closed")
             day = r.session.isoformat()
+            if r.session in _voided(cur):
+                raise ForecastRefused("voided: the exchange did not open that day")
             if any(e.kind == "resolution" and e.body["session"] == day for e in cur):
                 raise ForecastRefused("already resolved")
 
         return self._append(actor, "resolution", r, check)
+
+    def voids(self) -> list[Void]:
+        return [Void.model_validate(e.body) for e in self.entries() if e.kind == "void"]
+
+    def voided(self) -> frozenset[date]:
+        return _voided(self.entries())
+
+    def record_void(self, *, actor: str, session: date) -> ForecastEntry:
+        """Void a target day the exchange never opened. Only governance holds a ledger, and
+        no queue message can ask for this. Anything short of proof is refused."""
+        on = self.calendar_on
+        if on is None:
+            raise ForecastRefused("no dated calendar: nothing can be voided")
+        day = session.isoformat()
+
+        def check(cur: Sequence[ForecastEntry], _now: datetime) -> None:
+            if on < session:
+                raise ForecastRefused(f"stale calendar: fetched {on}, before {day}")
+            try:
+                had = self._cal.session_on(session) is not None
+            except CalendarDataError as exc:
+                raise ForecastRefused(f"the calendar does not cover {day}") from exc
+            if had:
+                raise ForecastRefused(f"{day} had a session")
+            proof = {"resolution": "session", "batch": "data_session"}
+            if any(e.kind in proof and e.body[proof[e.kind]] == day for e in cur):
+                raise ForecastRefused(f"{day} had a session: the ledger holds its data")
+            if session in _voided(cur):
+                raise ForecastRefused("already voided")
+            if not any(e.kind == "batch" and e.body["target_session"] == day for e in cur):
+                raise ForecastRefused(f"no forecast was made for {day}")
+
+        return self._append(actor, "void", Void(session=session, calendar_fetched_on=on), check,
+                            note={"session": day})  # fmt: skip
 
     def missed(self) -> list[Missed]:
         return [Missed.model_validate(e.body) for e in self.entries() if e.kind == "missed"]
@@ -565,6 +641,10 @@ class ForecastLedger:
             s = self._cal.session_on(m.data_session)
             if s is None:
                 raise ForecastRefused(f"{day} is not a session")
+            if self.calendar_on is not None and self.calendar_on < m.data_session:
+                raise ForecastRefused(f"stale calendar: fetched {self.calendar_on}, before {day}")
+            if m.data_session in _voided(cur):
+                raise ForecastRefused(f"{day} is voided")
             lock = s.close_utc + timedelta(minutes=self.plan.lock_minutes)
             if now <= lock:
                 raise ForecastRefused("too early: the lock has not passed")
@@ -602,6 +682,10 @@ def _excluded(entries: Sequence[ForecastEntry]) -> dict[str, frozenset[date]]:
             x = Exclusion.model_validate(e.body)
             out.setdefault(x.symbol, set()).add(x.session)
     return {k: frozenset(v) for k, v in out.items()}
+
+
+def _voided(entries: Sequence[ForecastEntry]) -> frozenset[date]:
+    return frozenset(Void.model_validate(e.body).session for e in entries if e.kind == "void")
 
 
 def _checkpoint_runs(entries: Sequence[ForecastEntry]) -> list[CheckpointRun]:

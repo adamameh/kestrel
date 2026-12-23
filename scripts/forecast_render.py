@@ -28,6 +28,9 @@ def digest_lines(
         verdict.get((s.version, s.target)),
     ) for s in score(ledger)]  # fmt: skip
     notes = [f"{k} is warming up ({v})" for k, v in rep.waiting.items()]
+    voids = sorted(ledger.voided())
+    days = f" ({', '.join(map(str, voids))})" if voids else ""
+    notes.append(f"void days, exchange closed unexpectedly, never scored: {len(voids)}{days}")
     notes += [f"{k} was refused: {v}" for k, v in rep.refused.items()]
     notes += [f"{d} is unresolved: {v}" for d, v in rep.unresolved.items()]
     for x in ledger.exclusions():

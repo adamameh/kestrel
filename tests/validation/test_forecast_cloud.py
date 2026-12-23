@@ -11,6 +11,7 @@ import sys
 from collections.abc import Callable, Mapping
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -22,8 +23,10 @@ from kestrel_core.audit import InMemoryAuditLog
 from kestrel_core.clock import FakeClock
 from kestrel_core.kill_switch import InMemoryKillSwitchStore, KillSwitches
 from kestrel_gcp.identity import IdentityError
+from kestrel_gcp.submissions_pubsub import drain
 from kestrel_lake import forward
-from kestrel_validation import stores
+from kestrel_validation import forecast_cloud as passes
+from kestrel_validation import forecast_daily, stores
 from kestrel_validation.chain_store import AppendOnlyAnchor, MemoryObjects
 from kestrel_validation.forecast_ledger import ForecastEntry, forecast_store
 from kestrel_validation.submissions import Outcome
@@ -38,6 +41,26 @@ SESSIONS = {
 GOV = "kst-governance@kestrel-agent-518402.iam.gserviceaccount.com"
 
 OWNED_BY_GOVERNANCE = {"govern", "init", "verify", "repair"}
+
+
+class _Queue:
+    def __init__(self, messages: list[bytes]) -> None:
+        self.messages, self.out = messages, dict[str, bytes]()
+
+    def pull(self, *, request: dict[str, Any], timeout: float) -> Any:  # noqa: ARG002
+        new = [m for m in self.messages if m not in self.out.values()]
+        got = {f"a{len(self.out) + i}": m for i, m in enumerate(new[: request["max_messages"]])}
+        self.out |= got
+        return SimpleNamespace(received_messages=[
+            SimpleNamespace(ack_id=k, message=SimpleNamespace(data=m)) for k, m in got.items()
+        ])  # fmt: skip
+
+    def acknowledge(self, *, request: dict[str, Any]) -> None:
+        for k in request["ack_ids"]:
+            self.messages.remove(self.out[k])
+
+    def modify_ack_deadline(self, *, request: dict[str, Any]) -> None:
+        assert request["ack_deadline_seconds"] == 0
 
 
 class Cloud:
@@ -57,10 +80,8 @@ class Cloud:
         self.asserted: list[str] = []
 
     def drain(self, decide: Callable[[bytes], tuple[Outcome, str]]) -> str | None:
-        while self.queue:
-            decide(self.queue[0])
-            self.queue.pop(0)
-        return None
+        """The real drain on a queue that forgets a message only when it is acknowledged."""
+        return drain(_Queue(self.queue), "s", decide).stopped
 
     def publish(self, raw: bytes) -> tuple[Outcome, str]:
         self.queue.append(raw)
@@ -187,6 +208,9 @@ def test_an_unreadable_queue_alerts_and_the_missed_day_is_still_recorded(
     assert c.run("govern") == 1
     assert alerts(capsys) == ["drain_stopped", "missed"]
     assert [m["data_session"] for m in c.of("missed")] == [str(D2)]
+    c.at(D2, 73)
+    c.run("govern")
+    assert alerts(capsys) == ["drain_stopped"]  # the missed day is reported once
     assert f"state/{D2}/closed.json" not in c.forward.data  # not a finished day
 
 
@@ -226,13 +250,11 @@ def test_a_halt_stops_forecasts_records_the_day_and_alerts(
     c.at(D3, 33)
     c.run("govern")
     c.at(D3, 36)
-    assert c.run("forecast") == 1
+    assert c.run("forecast") == 0  # not an error of its own: governance alerts, once
     assert c.queue == []  # refused, not kept for later
     c.at(D3, 63)
     c.run("govern")
-    got = alerts(capsys)
-    assert got.count("halted") == 1
-    assert "missed" in got
+    assert alerts(capsys) == ["halted", "missed"]
     (m,) = c.of("missed")
     assert (m["data_session"], m["reason"], len(m["versions"])) == (str(D3), "halted", 2)
     assert {b["data_session"] for b in c.of("batch")} == {str(D2)}
@@ -303,7 +325,11 @@ def test_no_data_is_retried_until_the_lock_then_missed(
     c.run("govern")
     assert len(c.of("batch")) == 2
 
-    c.at(D3, 63)  # the whole afternoon without ingest
+    c.alpaca.bar_days = lambda d: d.weekday() < 5 and d != D3
+    c.at(D3, 40)
+    assert c.run("ingest") == 1  # the calendar arrives, the bars do not
+    c.alpaca.bar_days = lambda d: d.weekday() < 5
+    c.at(D3, 63)
     c.run("govern")
     assert [m["reason"] for m in c.of("missed")] == ["no_data"]
     c.at(D3, 70)  # the snapshot still arrives, for scoring only
@@ -369,7 +395,8 @@ def test_an_uninitialised_ledger_and_a_missing_calendar_alert(
 ) -> None:
     c.at(D1, 25)
     assert c.run("govern") == 1
-    assert alerts(capsys) == ["no_calendar"]
+    assert c.run("govern") == 0
+    assert alerts(capsys) == ["no_calendar"]  # once a day, not every ten minutes
     c.run("ingest")
     assert c.run("govern") == 1
     assert alerts(capsys) == ["not_initialised"]
@@ -460,3 +487,218 @@ def test_the_documented_ways_to_start_the_governance_job_both_work() -> None:
         assert p.returncode == 0, p.stderr
         assert "forecast-govern" in p.stdout
         assert "evaluate" in p.stdout
+
+
+@pytest.mark.parametrize("n", range(1, 10))
+def test_an_interrupted_init_can_be_finished_and_nothing_starts_before(
+    c: Cloud, capsys: pytest.CaptureFixture[str], n: int
+) -> None:
+    """10 entries: 4 ladder runs, 6 forecasters. The job dies right after entry n."""
+    real = c.ledger.create
+
+    def dying(name: str, data: bytes) -> bool:
+        if name == f"forecasts/{n + 1:012d}.json":
+            raise ConnectionError("killed")
+        return real(name, data)
+
+    c.ledger.create = dying  # type: ignore[method-assign]
+    assert c.run("init") == 1
+    c.ledger.create = real  # type: ignore[method-assign]
+    assert len(c.entries()) == n
+    c.at(D1, 20)
+    c.run("ingest")
+    capsys.readouterr()
+    c.at(D1, 23)
+    assert c.run("govern") == 1
+    assert alerts(capsys) == ["not_initialised"]
+    assert f"state/{D1}/ready.json" not in c.forward.data
+    assert c.run("init") == 0
+    assert "6 forecasters, 14 trials" in capsys.readouterr().out
+    assert [e.kind for e in c.entries()] == ["ladder"] * 4 + ["version"] * 6
+    assert c.run("init") == 2
+
+
+def test_a_message_with_an_impossible_date_is_refused_and_the_rest_go_on(
+    c: Cloud, capsys: pytest.CaptureFixture[str]
+) -> None:
+    c.run("init")
+    c.day(D1)
+    for minutes, cmd in ((20, "ingest"), (23, "govern"), (26, "forecast")):
+        c.at(D2, minutes)
+        c.run(cmd)
+    capsys.readouterr()
+    for day in ("2020-01-02", "2031-01-02"):
+        bad = json.loads(c.queue[-1])
+        bad["body"]["data_session"] = day
+        c.queue.insert(0, json.dumps(bad).encode())
+    c.at(D2, 33)
+    assert c.run("govern") == 0
+    assert c.queue == []
+    assert len(c.of("batch")) == 2
+    assert alerts(capsys) == []
+
+
+def test_a_scoring_error_costs_neither_the_forecasts_nor_the_missed_record(
+    c: Cloud, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    c.run("init")
+    c.day(D1)
+    real = forecast_daily.settle
+
+    def broken(*_a: Any, **_k: Any) -> None:
+        raise ZeroDivisionError("a checkpoint test")
+
+    monkeypatch.setattr(passes, "settle", broken)
+    for minutes, cmd in ((20, "ingest"), (23, "govern"), (26, "forecast")):
+        c.at(D2, minutes)
+        c.run(cmd)
+    c.queue.pop()  # one of the two is lost
+    for minutes in (33, 63):
+        c.at(D2, minutes)
+        assert c.run("govern") == 1
+    assert (len(c.of("batch")), len(c.of("missed"))) == (1, 1)
+    assert alerts(capsys) == ["settle_failed"] * 3 + ["missed"]
+    assert f"state/{D2}/closed.json" not in c.forward.data
+    monkeypatch.setattr(passes, "settle", real)
+    c.at(D2, 73)
+    assert c.run("govern") == 0
+    assert f"state/{D2}/closed.json" in c.forward.data
+
+
+def test_a_missed_day_recorded_by_a_run_that_died_is_still_reported(
+    c: Cloud, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    c.run("init")
+    c.day(D1)
+    real = job.alert
+
+    def dies(kind: str, message: str) -> None:
+        raise SystemExit(f"killed before {kind}: {message}")
+
+    c.at(D2, 20)
+    c.run("ingest")
+    monkeypatch.setattr(job, "alert", dies)
+    c.at(D2, 63)
+    with pytest.raises(SystemExit, match="missed"):
+        c.run("govern")
+    monkeypatch.setattr(job, "alert", real)
+    assert len(c.of("missed")) == 1
+    capsys.readouterr()
+    c.at(D2, 73)
+    c.run("govern")
+    assert alerts(capsys) == ["missed"]
+
+
+def test_a_halt_longer_than_two_weeks_is_still_recorded_every_day(c: Cloud) -> None:
+    c.run("init")
+    c.day(D1)
+    c.day(D2)
+    c.flags.set("global", True)
+    days = [d for d in sorted(SESSIONS) if d > D2]
+    assert (days[-1] - D2).days > 14
+    for d in days:
+        for minutes, cmd in ((20, "ingest"), (23, "govern"), (63, "govern")):
+            c.at(d, minutes)
+            c.run(cmd)
+    assert [(m["data_session"], m["reason"]) for m in c.of("missed")] == [
+        (str(d), "halted") for d in days]  # fmt: skip
+
+
+def test_data_sealed_fifty_minutes_after_the_close_still_makes_the_lock(c: Cloud) -> None:
+    c.run("init")
+    c.day(D1)
+    for minutes, cmd in ((50, "ingest"), (53, "govern"), (56, "forecast"), (58, "govern")):
+        c.at(D2, minutes)
+        assert c.run(cmd) == 0
+    assert len(c.of("batch")) == 2
+
+
+def test_a_global_halt_stops_the_digest(c: Cloud) -> None:
+    c.run("init")
+    for minutes, cmd in ((20, "ingest"), (63, "govern")):
+        c.at(D1, minutes)
+        c.run(cmd)
+    c.flags.set("global", True)
+    assert c.run("digest") == 0
+    assert c.posts == []
+    assert not [k for k in c.forward.data if k.startswith("digest_sent/")]
+    c.flags.set("global", False)
+    c.run("digest")
+    assert len(c.posts) == 1
+
+
+def _bars_except(*gone: date) -> Callable[[date], bool]:
+    return lambda d: d.weekday() < 5 and d not in gone
+
+
+def test_an_unexpected_closure_voids_the_day_for_everyone_and_is_not_a_missed_day(
+    c: Cloud, capsys: pytest.CaptureFixture[str]
+) -> None:
+    c.run("init")
+    for d in (D1, D2, D3):
+        c.day(d)  # on D3 two forecasts are made for D4
+    capsys.readouterr()
+    del c.alpaca.sessions[D4]  # announced overnight
+    c.alpaca.bar_days = _bars_except(D4)
+    c.day(D4)
+    assert (c.of("void"), c.of("missed")) == ([], [])
+    d5, d6 = date(2026, 12, 28), date(2026, 12, 29)
+    c.day(d5)
+    assert c.of("void") == [{"session": str(D4), "calendar_fetched_on": str(d5)}]
+    assert alerts(capsys) == ["void"]
+    assert len([b for b in c.of("batch") if b["target_session"] == str(D4)]) == 2  # kept
+    noted = [e for e in c.audit.entries() if e.action == "forecast_ledger.void"]
+    assert [(e.outcome, e.inputs["session"]) for e in noted] == [("recorded", str(D4))]
+    assert f"never scored: 1 ({D4})" in c.posts[-1]
+    assert "never scored: 0" in c.posts[-2]
+    c.day(d6)
+    assert c.of("missed") == []
+    assert len(c.of("void")) == 1
+    assert str(D4) not in {r["session"] for r in c.of("resolution")}
+    assert {r["session"] for r in c.of("resolution")} == {str(D3)}  # d5 had no forecast target
+    assert alerts(capsys) == []
+
+
+def test_a_day_without_its_own_calendar_waits_and_is_reported_the_same_day(
+    c: Cloud, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Ingest never ran: a dead job or an unexpected closure look alike until a newer
+    calendar arrives. The day is then recorded as missed, never filled in."""
+    c.run("init")
+    c.day(D1)
+    c.day(D2)
+    capsys.readouterr()
+    for minutes in (63, 73):
+        c.at(D3, minutes)
+        c.run("govern")
+    assert alerts(capsys) == ["calendar_late"]
+    assert c.of("missed") == []
+    c.day(D4)
+    assert [(m["data_session"], m["reason"]) for m in c.of("missed")] == [(str(D3), "no_data")]
+    assert alerts(capsys) == ["missed"]
+    assert {b["data_session"] for b in c.of("batch")} == {str(D2), str(D4)}
+
+
+def test_a_global_halt_still_stores_the_calendar_but_pulls_no_market_data(c: Cloud) -> None:
+    c.run("init")
+    c.day(D1)
+    n = len(c.alpaca.requests)
+    c.flags.set("global", True)
+    c.at(D2, 20)
+    assert c.run("ingest") == 0
+    assert len(c.alpaca.requests) == n + 1
+    assert "calendar" in str(c.alpaca.requests[-1])
+    assert f"snapshots/calendar-{D2}.json" in c.forward.data
+    assert f"snapshots/{D2}.json" not in c.forward.data
+
+
+def test_a_void_cannot_be_asked_for_through_the_queue(c: Cloud) -> None:
+    c.run("init")
+    c.day(D1)
+    body = {"session": str(D3), "calendar_fetched_on": str(D3)}
+    c.queue.append(json.dumps({"kind": "void", "actor": "x", "body": body}).encode())
+    c.at(D2, 20)
+    c.run("ingest")
+    c.at(D2, 23)
+    c.run("govern")
+    assert (c.queue, c.of("void")) == ([], [])

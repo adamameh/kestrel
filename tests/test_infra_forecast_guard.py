@@ -24,7 +24,7 @@ def test_exactly_these_jobs_accounts_and_arguments() -> None:
         "ingest": {"sa": "svc-ingest", "args": ["scripts.forecast_cloud", "ingest"],
                    "schedule": f"*/10 13-17 {WEEKDAYS}"},
         "govern": {"sa": "governance", "args": ["scripts.governance_job", "forecast-govern"],
-                   "schedule": f"3-59/10 13-17 {DAILY}"},
+                   "schedule": f"3,13,23,33,43,53,58 13-17 {DAILY}"},
         "forecast": {"sa": "forecaster", "args": ["scripts.forecast_cloud", "forecast"],
                      "schedule": f"6-59/10 13-17 {WEEKDAYS}"},
         "digest": {"sa": "svc-alerts", "args": ["scripts.forecast_cloud", "digest"],
@@ -40,9 +40,13 @@ def test_job_image_and_environment_come_only_from_terraform() -> None:
     job = body("google_cloud_run_v2_job", "forecast")
     assert job["for_each"] == "${local.deployed_forecast_jobs}"
     assert job["deletion_protection"] is True
+    assert set(job) == {"for_each", "name", "location", "deletion_protection", "template",
+                        "labels", "depends_on"}  # fmt: skip
     assert "lifecycle" not in job  # no ignore_changes: a change made elsewhere shows as drift
     ((outer,), (inner,)) = job["template"], job["template"][0]["template"]
     assert (outer["parallelism"], outer["task_count"]) == (1, 1)
+    assert set(outer) == {"parallelism", "task_count", "template"}
+    assert set(inner) == {"service_account", "timeout", "max_retries", "containers"}
     assert inner["service_account"] == "${google_service_account.sa[each.value.sa].email}"
     assert (inner["timeout"], inner["max_retries"]) == ("540s", 0)
     assert inner["containers"] == [{
@@ -54,7 +58,10 @@ def test_job_image_and_environment_come_only_from_terraform() -> None:
     assert local("forecast_image").endswith("/forecast@${var.forecast_image_digest}")
     digest = body_var("forecast_image_digest")
     assert digest["default"] == ""
-    assert "^sha256:[0-9a-f]{64}$" in str(digest["validation"])  # a tag could be moved
+    assert digest["validation"][0]["condition"] == (  # never a tag: a tag could be moved
+        '${var.forecast_image_digest == "" || '
+        'can(regex("^sha256:[0-9a-f]{64}$", var.forecast_image_digest))}'
+    )
     assert local("deployed_forecast_jobs") == (
         '${var.forecast_image_digest == "" ? {} : local.forecast_jobs}'
     )
@@ -85,7 +92,9 @@ def test_ci_never_deploys() -> None:
         for bad in ("gcloud", "terraform apply", "terraform plan", "google-github-actions",
                     "id-token", "docker push", "builds submit"):  # fmt: skip
             assert bad not in text, (p.name, bad)
-        assert yaml.safe_load(text)["permissions"] == {"contents": "read"}
+        flow = yaml.safe_load(text)
+        assert flow["permissions"] == {"contents": "read"}
+        assert not [n for n, j in flow["jobs"].items() if "permissions" in j]
 
 
 def test_builds_run_only_as_kst_build_and_deploy_nothing() -> None:
@@ -93,12 +102,19 @@ def test_builds_run_only_as_kst_build_and_deploy_nothing() -> None:
     assert cb["serviceAccount"] == (
         "projects/$PROJECT_ID/serviceAccounts/kst-build@$PROJECT_ID.iam.gserviceaccount.com"
     )
-    assert [s["name"] for s in cb["steps"]] == ["gcr.io/cloud-builders/docker"]
-    assert cb["steps"][0]["args"][0] == "build"
+    assert set(cb) == {"serviceAccount", "steps", "images", "substitutions", "timeout", "options"}
+    assert cb["steps"] == [{
+        "name": "gcr.io/cloud-builders/docker",
+        "args": ["build", "--file", "infra/image/Dockerfile", "--tag", "${_IMAGE}:${_COMMIT}", "."],
+    }]  # fmt: skip
     assert cb["images"] == ["${_IMAGE}:${_COMMIT}"]
     assert cb["options"]["logging"] == "CLOUD_LOGGING_ONLY"
     repo = body("google_artifact_registry_repository", "jobs")
     assert repo["docker_config"] == [{"immutable_tags": True}]
+    assert repo["lifecycle"] == [{"prevent_destroy": True}]
+    assert body("google_storage_bucket", "build_source")["lifecycle_rule"] == [
+        {"condition": [{"age": 30}], "action": [{"type": "Delete"}]}
+    ]
     assert f"/{repo['repository_id']}/forecast" in cb["substitutions"]["_IMAGE"]
     everything = tf_text() + (IMAGE / "cloudbuild.yaml").read_text()
     for default in ("compute@developer", "@cloudbuild.gserviceaccount.com", "gcp-sa-cloudbuild"):
@@ -132,6 +148,14 @@ def test_schedules_start_paused_and_hold_no_overrides() -> None:
     assert set(http) == {"http_method", "uri", "oauth_token"}  # no body: no overrides
     assert http["oauth_token"][0]["service_account_email"] == (
         '${google_service_account.sa["scheduler"].email}'
+    )
+
+
+def test_nothing_goes_live_without_an_alert_recipient() -> None:
+    (life,) = body("google_cloud_scheduler_job", "forecast")["lifecycle"]
+    assert life["precondition"][0]["condition"] == (
+        '${nonsensitive(var.alert_email != "") || '
+        "!(var.forecast_schedules_live || var.forecast_digest_live)}"
     )
 
 
@@ -204,6 +228,12 @@ def test_forecast_queue_dead_letters_and_alerts() -> None:
     for name, needles in wanted.items():
         b: dict[str, Any] = body("google_monitoring_alert_policy", name)
         assert all(n in str(b["conditions"]) for n in needles), name
+        for c in b["conditions"]:
+            (threshold,) = c.get("condition_threshold", [None])
+            if threshold is not None and name != "forecast_govern_silent":
+                assert (threshold["comparison"], threshold["threshold_value"]) == (
+                    "COMPARISON_GT", 0)  # fmt: skip
+        assert ("enabled" in b) == (name == "forecast_govern_silent"), name
         assert b["notification_channels"] == (
             "${google_monitoring_notification_channel.owner_email[*].name}"
         )

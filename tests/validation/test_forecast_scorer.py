@@ -115,6 +115,9 @@ class Record(ForecastLedger):
     def void(self) -> set[tuple[str, date]]:
         return set()
 
+    def voided(self) -> frozenset[date]:
+        return frozenset()
+
     def trial_count(self) -> int:
         return len(self._fs) + self._extra
 

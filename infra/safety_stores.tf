@@ -24,6 +24,7 @@ locals {
     "governance-control-viewer" = { sa = "governance", role = "roles/datastore.viewer", db = "control" }
     "forecaster-control-viewer" = { sa = "forecaster", role = "roles/datastore.viewer", db = "control" }
     "ingest-control-viewer"     = { sa = "svc-ingest", role = "roles/datastore.viewer", db = "control" }
+    "alerts-control-viewer"     = { sa = "svc-alerts", role = "roles/datastore.viewer", db = "control" }
   }
 
   audit_retention_seconds   = 90 * 24 * 60 * 60 # 90 days, NOT locked (lock decision before Phase 11)

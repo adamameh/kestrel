@@ -17,7 +17,12 @@ from kestrel_core.kill_switch import (
 from kestrel_models.forecaster import FrozenForecaster
 from kestrel_validation.forecast_daily import missed_sessions, record_missed
 from kestrel_validation.forecast_intake import BatchMessage, decide_unless_halted
-from kestrel_validation.forecast_ledger import ForecastRefused, Missed, MissedReason
+from kestrel_validation.forecast_ledger import (
+    ExclusionRequest,
+    ForecastRefused,
+    Missed,
+    MissedReason,
+)
 from kestrel_validation.submissions import Outcome
 
 
@@ -137,5 +142,25 @@ def test_a_halt_refuses_a_queued_forecast_and_resuming_does_not_release_it(
     store.fail_reads = False
     for s in (GLOBAL_SCOPE, FORECASTING_SCOPE):
         store.set(s, False)
-    assert w.ledger.batches() == []  # refused for good; a new one must be sent in time
+    assert w.ledger.batches() == []  # acknowledged as refused; a new one must be sent in time
     assert decide_unless_halted(raw, w.ledger, halted)[0] is Outcome.RECORDED
+
+
+def test_a_forecaster_still_warming_up_after_an_exclusion_owes_nothing() -> None:
+    """An excluded session costs two returns, so the warm-up ends two sessions later."""
+    w = World()
+    f = forecaster("rolling_std", "rolling_std", "rv")
+    w.ledger.register(actor="t", forecaster=f)
+    n = f.min_history
+    w.broken = {DAYS[3]}
+    w.at(DAYS[4], 0)
+    for sym in f.fits:
+        w.ledger.exclude(
+            actor="t",
+            request=ExclusionRequest(
+                symbol=sym, session=DAYS[3], approved_by="owner", approved_on=DAYS[4]
+            ),
+        )
+    for i, owed in ((n, 0), (n + 1, 0), (n + 2, 1)):
+        w.at(DAYS[i], 61)
+        assert missed_sessions(w.ledger, w.cal, DAYS[0], w.clock.now())["rolling_std"] == owed

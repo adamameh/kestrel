@@ -30,6 +30,7 @@ from kestrel_validation.forecast_ledger import (
     CheckpointRun,
     CheckpointTest,
     ForecastLedger,
+    ForecastRefused,
     Inputs,
     Outcome,
     Resolution,
@@ -71,14 +72,14 @@ def resolve_due(
     ledger: ForecastLedger, calendar: MarketCalendar, inputs: Inputs, now: datetime, *, actor: str
 ) -> tuple[list[date], dict[date, str]]:
     """(sessions resolved now, sessions still unresolved and why)."""
-    done, void = ledger.resolutions(), ledger.void()
+    done, void, closed = ledger.resolutions(), ledger.void(), ledger.voided()
     want: dict[date, set[str]] = {}
     for b in ledger.batches():
         syms = {s for s in b.values if (s, b.target_session) not in void}
         if syms:
             want.setdefault(b.target_session, set()).update(syms)
     resolved, pending = [], {}
-    for day in sorted(set(want) - set(done)):
+    for day in sorted(set(want) - set(done) - closed):
         s = calendar.session_on(day)
         if s is None or now < ledger.final_at(s):
             continue
@@ -87,10 +88,15 @@ def resolve_due(
         except (FitError, OSError, ValueError, RuntimeError) as exc:
             pending[day] = f"{type(exc).__name__}: {exc}"[:200]
             continue
-        ledger.resolve(actor=actor, resolution=Resolution(
-            session=day, outcomes={k: outcome_of(h) for k, h in hist.items()},
-            data_hash={k: h.data_hash() for k, h in hist.items()},
-        ))  # fmt: skip
+        try:
+            ledger.resolve(actor=actor, resolution=Resolution(
+                session=day, outcomes={k: outcome_of(h) for k, h in hist.items()},
+                data_hash={k: h.data_hash() for k, h in hist.items()},
+            ))  # fmt: skip
+        except ForecastRefused:
+            if day not in ledger.resolutions():
+                raise
+            continue  # an overlapping run scored it first
         resolved.append(day)
     return resolved, pending
 
@@ -154,7 +160,9 @@ def _calibration(py: Sequence[tuple[float, float]]) -> tuple[tuple[float, float,
 
 
 def score(ledger: ForecastLedger) -> list[Score]:
-    batches, res, void = ledger.batches(), ledger.resolutions(), ledger.void()
+    closed = ledger.voided()  # the exchange never opened: as if never forecast
+    batches = [b for b in ledger.batches() if b.target_session not in closed]
+    res, void = ledger.resolutions(), ledger.void()
     out = []
     for f in ledger.versions().values():
         issued = {b.target_session for b in batches if b.version == f.version}
@@ -203,7 +211,9 @@ class CheckpointResult:
 
 def checkpoints(ledger: ForecastLedger) -> list[CheckpointResult]:
     """Checkpoints reached and not yet recorded. Nothing is tested between or after."""
-    batches, res, versions = ledger.batches(), ledger.resolutions(), ledger.versions()
+    closed = ledger.voided()
+    batches = [b for b in ledger.batches() if b.target_session not in closed]
+    res, versions = ledger.resolutions(), ledger.versions()
     void = ledger.void()
     total = ledger.trial_count()
     done = {(r.days, x.version, x.target) for r in ledger.checkpoint_runs() for x in r.tests}

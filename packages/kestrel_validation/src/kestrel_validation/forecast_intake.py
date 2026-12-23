@@ -51,7 +51,8 @@ def decide_unless_halted(
     raw: bytes, ledger: ForecastLedger, halted: Callable[[], bool]
 ) -> tuple[Outcome, str]:
     """The official drain's callback. The switch is read again for every message, so a
-    forecast queued before a halt is refused too, for good: it is never released later."""
+    forecast queued before a halt is refused and acknowledged, so it is not released
+    later. (Only if that acknowledgement is lost can it be judged again, before the lock.)"""
     if halted():
         ledger.audit_refusal(ACTOR, HALTED, len(raw))
         return Outcome.REFUSED, HALTED

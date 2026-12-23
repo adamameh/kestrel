@@ -338,3 +338,77 @@ hand is removed at the next apply. Check:
 ### New holdout data: none
 The holdout is closed: it ends 2026-12-18 (`holdout_end`). Data from 2026-12-21 is the forward
 lane and never becomes a holdout batch; the merge refuses a batch holding later rows.
+
+## Phase 5A.2b: official forecast jobs (owner runs every step, in order)
+STATUS: NOT APPLIED. No step below has been run yet.
+Jobs: `kestrel-forecast-{ingest,govern,forecast,digest}`, every 10 minutes 13:00-17:59 New York.
+`P=kestrel-agent-518402 R=us-central1`
+
+0. The local rehearsal on 2026-12-23 passed (F44: a real same-day download).
+1. **Apply 1** (digest still empty: registry, accounts, buckets, queue, alerts; no jobs):
+   `terraform plan -out=tfplan`, review: **0 to destroy, 0 to replace**; then `terraform apply tfplan`.
+   New APIs may need a few minutes; if it fails on that, plan and apply again.
+2. **No default account may hold a broad role** (enabling APIs can create one). Must print nothing:
+   ```sh
+   gcloud projects get-iam-policy $P --flatten='bindings[].members' \
+     --filter='bindings.members~"compute@developer|@cloudbuild.gserviceaccount.com|@appspot"' \
+     --format='table(bindings.role,bindings.members)'
+   ```
+   An Editor or Cloud Build role there could change the govern job: remove it before going on.
+   Leave Google's `service-...@gcp-sa-...` agents alone.
+   `gcloud storage buckets get-iam-policy gs://$P-kestrel-forward` must show four conditions.
+3. **Build** one commit, with the build config taken from that commit too:
+   ```sh
+   C=$(git rev-parse HEAD); D=$(mktemp -d)
+   git archive --format=tar.gz -o $D/src.tgz $C
+   tar -xzf $D/src.tgz -C $D infra/image/cloudbuild.yaml
+   gcloud builds submit $D/src.tgz --project=$P --config=$D/infra/image/cloudbuild.yaml \
+     --substitutions=_COMMIT=$C --gcs-source-staging-dir=gs://$P-kestrel-build-source/source
+   gcloud artifacts docker images describe $R-docker.pkg.dev/$P/kestrel-jobs/forecast:$C \
+     --format='value(image_summary.digest)'
+   ```
+   Tags cannot be moved: a commit builds once.
+4. **Apply 2**, outside 13:00-17:59 New York: `forecast_image_digest = "sha256:..."` in tfvars; plan,
+   apply. All four must read PAUSED: `gcloud scheduler jobs list --location=$R --project=$P`
+5. **Seed the switch** (creates only what is missing): `scripts/seed_kill_switches.py`, then `--apply`.
+   `scripts/kill_switch.py status` must show global and forecasting not halted.
+6. **Access check**, once per account; every line must say PASS:
+   ```sh
+   run() { gcloud run jobs execute kestrel-forecast-$1 --project=$P --region=$R --wait --args="$2"; }
+   run ingest   scripts.forecast_cloud,check-access,--job,ingest
+   run forecast scripts.forecast_cloud,check-access,--job,forecast
+   run digest   scripts.forecast_cloud,check-access,--job,digest
+   run govern   scripts.governance_job,forecast-check-access
+   gcloud logging read 'resource.type="cloud_run_job" AND jsonPayload.kestrel_event="access"' \
+     --project=$P --freshness=1h --limit=200 --format='value(jsonPayload.message)'
+   ```
+7. **Smoke test** on a session day, 20 to 60 minutes after the close, before the ledger exists:
+   - `run ingest scripts.forecast_cloud,ingest` seals the day.
+   - `run govern scripts.governance_job,forecast-govern` must fail, with a `not_initialised`
+     email: this proves the alerts reach you.
+   - Halt `forecasting`, `run forecast scripts.forecast_cloud,forecast`: it logs "forecasting is
+     halted" and publishes nothing. Resume.
+8. **Start the ledger**: `run govern scripts.governance_job,forecast-init`, then
+   `run govern scripts.governance_job,forecast-verify`: 6 forecasters, 14 trials, status ok.
+   If init was interrupted, run it again (repair the checkpoint first if verify asks for it).
+9. **Go live** before the next close: `forecast_schedules_live = true`; plan, apply.
+10. **Slack**: once a scoreboard exists, `run digest scripts.forecast_cloud,digest,--dry-run-post`.
+    Approve that post, then `forecast_digest_live = true`; plan, apply.
+
+### Operating the forecast jobs
+- **Stop forecasting now**: `kill_switch.py halt --scope forecasting --reason "..."` (scoring goes on)
+  or `--scope global` (everything stops except recording missed days and alerting).
+- **Stop the schedules**: `forecast_schedules_live = false`; plan, apply.
+- **Roll back**: the previous digest in tfvars; plan, apply. Never clear the digest: that plans to
+  delete the jobs, and deletion protection stops it halfway.
+- **Checkpoint missing after a crash** (F47; every govern run fails): `forecast-verify` prints the
+  sequence number and hash. Check that entry, then
+  `run govern scripts.governance_job,forecast-repair,--seq,N,--hash,H`. It can only add the one
+  missing checkpoint. Any other state is refused: stop and investigate.
+- **Missed days** are recorded and emailed, never backfilled. A `calendar_late` email means that
+  day's calendar never arrived; the missed entry follows once a newer one does.
+- **Void days** (the exchange unexpectedly did not open): written by governance alone, on the next
+  open day, with a `void` email. There is no manual void command. Forecasts for that day stay in the
+  ledger, unscored; the scoreboard and digest show the count.
+- **Risk: whoever can change the govern job controls the ledger.** Its image and environment change
+  only through your apply. CI never deploys; never grant run.developer, run.admin or Editor.

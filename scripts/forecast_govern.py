@@ -8,6 +8,7 @@ Owner only, as one-off executions of the same Cloud Run job (RUNBOOK):
 
     ... forecast-init                       register ladder runs and forecasters, once
     ... forecast-verify                     state of the ledger and its checkpoint
+    ... forecast-check-access               prove what kst-governance can and cannot do
     ... forecast-repair --seq N --hash H    add the one missing checkpoint (F47)
 """
 
@@ -17,9 +18,11 @@ import argparse
 import json
 import tempfile
 from collections.abc import Callable
+from datetime import date
 from pathlib import Path
 from typing import Any, Final
 
+from scripts import forecast_access
 from scripts import forecast_cloud as fc
 from scripts.forecast_render import digest_lines
 
@@ -45,7 +48,8 @@ from kestrel_validation.forecast_repair import inspect_ledger, repair_checkpoint
 from kestrel_validation.submissions import Outcome
 
 HEADS: Final = "heads/forecasts/"  # create-only, in the governance-ledger bucket
-COMMANDS: Final = ("forecast-govern", "forecast-init", "forecast-verify", "forecast-repair")
+COMMANDS: Final = ("forecast-govern", "forecast-init", "forecast-verify",
+                   "forecast-check-access", "forecast-repair")  # fmt: skip
 
 Stores = tuple[Objects, AuditLog]
 
@@ -61,6 +65,8 @@ def add_commands(sub: Any) -> None:
 def run(args: argparse.Namespace, open_stores: Callable[[], Stores]) -> int:
     """One command on the stores governance_job opens. Any error alerts and exits 1."""
     try:
+        if args.cmd == "forecast-check-access":
+            return forecast_access.run("govern", fc.access_cloud(fc.load_config()), fc.info)
         opened = open_stores()
         if args.cmd == "forecast-govern":
             return _govern(fc.load_config(), opened)
@@ -81,7 +87,7 @@ def _drain(cfg: fc.CloudConfig, decide: Callable[[bytes], tuple[Outcome, str]]) 
 
 
 def _ledger(
-    opened: Stores, calendar: MarketCalendar, inputs: Inputs, fault: Fault
+    opened: Stores, calendar: MarketCalendar, on: date | None, inputs: Inputs, fault: Fault
 ) -> ForecastLedger:
     objects, audit = opened
     return ForecastLedger(
@@ -89,6 +95,7 @@ def _ledger(
         audit=audit, calendar=calendar, inputs=inputs, fault=fault, plan=load_alpha_plan(),
         vol_cut=load_cuts(fc.CONFIG),
         approved={f.version for f in load_forecasters(fc.CONFIG)}.__contains__,
+        calendar_on=on,
     )  # fmt: skip
 
 
@@ -96,11 +103,12 @@ def _govern(cfg: fc.CloudConfig, opened: Stores) -> int:
     with tempfile.TemporaryDirectory() as tmp:
         rc = govern_pass(Governance(
             objects=fc.forward_objects(cfg),
-            ledger=lambda cal, inputs, fault: _ledger(opened, cal, inputs, fault),
+            ledger=lambda cal, on, inputs, fault: _ledger(opened, cal, on, inputs, fault),
             switches=fc.switches(cfg),
             drain=lambda decide: _drain(cfg, decide), clock=fc.CLOCK.now,
             first=load_forward_policy().forward_start,
             lock_minutes=load_alpha_plan().lock_minutes, exclusions=load_exclusions(),
+            expected=frozenset(f.version for f in load_forecasters(fc.CONFIG)),
             render=lambda led, rep, now: "\n".join(digest_lines(led, rep, now, counted=True)),
             alert=fc.alert, workdir=Path(tmp),
         ))  # fmt: skip
@@ -118,21 +126,27 @@ def _none(*_a: Any) -> Any:
 
 
 def _init(opened: Stores) -> int:
-    ledger = _ledger(opened, MarketCalendar(_NoCalendar()), _none, _none)
-    if ledger.entries():
-        fc.info("init", "REFUSED: the official ledger already has entries")
+    ledger = _ledger(opened, MarketCalendar(_NoCalendar()), None, _none, _none)
+    frozen = load_forecasters(fc.CONFIG)
+    if {f.version for f in frozen} <= set(ledger.versions()):
+        fc.info("init", "REFUSED: every frozen forecaster is already registered")
         return 2
+    # Safe to run again after an interruption: only what is missing is added, and the
+    # ledger itself refuses anything not reviewed or too late.
+    have = [e.body["report"] for e in ledger.entries() if e.kind == "ladder"]
     reports = fc.CONFIG / "governance" / "ladder_reports"
     files = [p for kind in ("variance", "prob_up")
              for p in sorted(reports.glob(f"ladder-{kind}-*.json"))]  # fmt: skip
     for p in files:
-        ledger.record_ladder(actor="owner-init", report=json.loads(p.read_text()))
+        report = json.loads(p.read_text())
+        if report not in have:
+            ledger.record_ladder(actor="owner-init", report=report)
     rc = 0
-    for f in load_forecasters(fc.CONFIG):
+    for f in frozen:
         msg = VersionMessage(actor="owner-init", body=f).model_dump_json().encode()
         outcome, why = decide_forecast(msg, ledger)
         fc.info("init", f"{f.forecaster_id}: {outcome.value} {why}")
-        if outcome is not Outcome.RECORDED:
+        if outcome is Outcome.REFUSED:
             rc = 2
     fc.info("init", f"{len(files)} ladder runs, {len(ledger.versions())} forecasters, "
                     f"{ledger.trial_count()} trials")  # fmt: skip

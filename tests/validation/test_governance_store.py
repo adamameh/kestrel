@@ -261,7 +261,7 @@ def test_only_the_governance_job_installs_the_real_cloud() -> None:
 def test_the_forecast_scripts_cannot_open_the_governance_stores() -> None:
     """governance_job.py stays the single entry point (owner, 2026-12-23): it checks the
     identity, opens the stores and hands them over. The other scripts have no way to."""
-    for name in ("forecast_cloud", "forecast_govern", "forecast_render"):
+    for name in ("forecast_access", "forecast_cloud", "forecast_govern", "forecast_render"):
         tree = ast.parse((REPO / f"scripts/{name}.py").read_text())
         used = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
         used |= {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}

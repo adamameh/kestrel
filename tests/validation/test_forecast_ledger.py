@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Collection
 from datetime import date, timedelta
 from pathlib import Path
@@ -178,6 +179,31 @@ def test_the_lock_is_checked_again_after_the_slow_rebuild(
     with pytest.raises(ForecastRefused, match="late"):
         w.ledger.submit(actor="t", batch=b)
     assert w.ledger.batches() == []
+
+
+def test_a_reader_waits_for_a_run_between_an_entry_and_its_checkpoint(
+    w: World, coin: FrozenForecaster, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    w.at(DAYS[1], 20)
+    w.ledger.submit(actor="t", batch=w.batch(coin, DAYS[1]))
+    head = w.objects.data["head.json"]
+    entries = w.ledger.entries()
+    behind = json.dumps({"seq": len(entries) - 1, "hash": entries[-2].hash}).encode()
+    waits: list[float] = []
+
+    def pause(s: float) -> None:
+        waits.append(s)
+        if len(waits) == 2:
+            w.objects.data["head.json"] = head  # the other run finishes
+
+    monkeypatch.setattr(time, "sleep", pause)
+    w.objects.data["head.json"] = behind
+    assert w.open().entries() == entries
+    assert len(waits) == 2
+    w.objects.data["head.json"] = behind  # a real crash: nobody finishes it
+    with pytest.raises(ForecastIntegrityError):
+        w.open().entries()
+    assert len(waits) == 5
 
 
 def test_tampering_and_truncation_are_detected(w: World, coin: FrozenForecaster) -> None:

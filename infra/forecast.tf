@@ -18,11 +18,12 @@ locals {
       args     = ["scripts.forecast_cloud", "ingest"]
       schedule = "*/10 13-17 * * 1-5"
     }
-    # Every day of the week, so the "no govern run" alert has no weekend gap.
+    # Two minutes before the lock (close + 60) as well, so data sealed 50 minutes after
+    # the close still makes it. Every day of the week, so the "no govern run" alert has no weekend gap.
     govern = {
       sa       = "governance"
       args     = ["scripts.governance_job", "forecast-govern"]
-      schedule = "3-59/10 13-17 * * *"
+      schedule = "3,13,23,33,43,53,58 13-17 * * *"
     }
     forecast = {
       sa       = "forecaster"
@@ -219,6 +220,10 @@ resource "google_artifact_registry_repository" "jobs" {
     immutable_tags = true
   }
 
+  lifecycle {
+    prevent_destroy = true # the jobs run from it
+  }
+
   labels = {
     app = "kestrel"
   }
@@ -354,6 +359,13 @@ resource "google_cloud_scheduler_job" "forecast" {
     }
   }
 
+  lifecycle {
+    precondition {
+      condition     = nonsensitive(var.alert_email != "") || !(var.forecast_schedules_live || var.forecast_digest_live)
+      error_message = "Set alert_email before going live: failures would reach nobody."
+    }
+  }
+
   depends_on = [google_cloud_run_v2_job_iam_member.scheduler]
 }
 
@@ -376,7 +388,7 @@ resource "google_monitoring_alert_policy" "forecast_log" {
 
   alert_strategy {
     notification_rate_limit {
-      period = "3600s"
+      period = "300s" # short: one problem must not hide the next
     }
     auto_close = "86400s"
   }
@@ -431,7 +443,7 @@ resource "google_monitoring_alert_policy" "forecast_dead_letter" {
 }
 
 # Silence is a failure too: nothing else would report a dead scheduler. The longest
-# normal gap is 17:53 to 13:03 (19 h 10 min; one hour more when the clocks go back).
+# normal gap is 17:58 to 13:03 (19 h 5 min; one hour more when the clocks go back).
 # Two conditions, because a quiet counter may report zeros or stop reporting.
 resource "google_monitoring_alert_policy" "forecast_govern_silent" {
   display_name = "Kestrel: no governance run for 22 hours"
