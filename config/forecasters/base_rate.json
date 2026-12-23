@@ -1,0 +1,82 @@
+{
+ "forecaster_id": "base_rate",
+ "targets": [
+  "up"
+ ],
+ "fits": {
+  "QQQ": {
+   "model": "base_rate",
+   "revision": 1,
+   "hyper": {},
+   "params": {
+    "p": 0.544
+   },
+   "symbol": "QQQ",
+   "fit_first": "2021-06-24",
+   "fit_through": "2025-06-17",
+   "data_hash": "ee83008c0de9a938f3e105cffbb63e43dfb44b3eba165870211edecd5c267bba",
+   "libraries": {
+    "arch": "9.0.0",
+    "numpy": "2.5.5",
+    "scipy": "1.18.1",
+    "statsmodels": "0.15.0"
+   }
+  },
+  "TLT": {
+   "model": "base_rate",
+   "revision": 1,
+   "hyper": {},
+   "params": {
+    "p": 0.499
+   },
+   "symbol": "TLT",
+   "fit_first": "2021-06-24",
+   "fit_through": "2025-06-17",
+   "data_hash": "5e2f8821975eeaf57d1406352cb1be2ce99d834766bd2f726d27d3d68c38b868",
+   "libraries": {
+    "arch": "9.0.0",
+    "numpy": "2.5.5",
+    "scipy": "1.18.1",
+    "statsmodels": "0.15.0"
+   }
+  },
+  "GLD": {
+   "model": "base_rate",
+   "revision": 1,
+   "hyper": {},
+   "params": {
+    "p": 0.534
+   },
+   "symbol": "GLD",
+   "fit_first": "2021-06-24",
+   "fit_through": "2025-06-17",
+   "data_hash": "5cbeab113b0b9b58602552302da5aefa064c0a80d7eea4b66bcaa9472c4f7e4e",
+   "libraries": {
+    "arch": "9.0.0",
+    "numpy": "2.5.5",
+    "scipy": "1.18.1",
+    "statsmodels": "0.15.0"
+   }
+  },
+  "XLE": {
+   "model": "base_rate",
+   "revision": 1,
+   "hyper": {},
+   "params": {
+    "p": 0.549
+   },
+   "symbol": "XLE",
+   "fit_first": "2021-06-24",
+   "fit_through": "2025-06-17",
+   "data_hash": "e91f21b1ba58145abe65c5d24e90a02cd8ecf77346d0ba85bd68b6b5a74027b7",
+   "libraries": {
+    "arch": "9.0.0",
+    "numpy": "2.5.5",
+    "scipy": "1.18.1",
+    "statsmodels": "0.15.0"
+   }
+  }
+ },
+ "calibration": {},
+ "vol_cut": {}
+}

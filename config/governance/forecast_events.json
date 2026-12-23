@@ -1,0 +1,9 @@
+{
+  "vol_cut": {
+    "QQQ": 1.8183059767151015,
+    "TLT": 1.0737950166250039,
+    "GLD": 0.7120220598478556,
+    "XLE": 2.8087475905229935
+  },
+  "note": "vol_high: realized variance (percent squared) above this. Fixed pre-holdout tercile."
+}

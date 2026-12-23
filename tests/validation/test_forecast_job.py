@@ -16,7 +16,10 @@ from tests.validation.ladder_world import cutoffs
 from kestrel_core.clock import FakeClock
 from kestrel_lake import forward
 from kestrel_models import DailySeries
+from kestrel_validation.forecast_freeze import load_cuts, load_forecasters
 from kestrel_validation.ladder import OUT_DIR, SYMBOLS
+
+REPO = Path(__file__).resolve().parents[2]
 
 FIRST = date(2026, 12, 21)
 DAYS = [d for d in (FIRST + timedelta(i) for i in range(30)) if d.weekday() < 5]
@@ -75,3 +78,19 @@ def test_freeze_init_run(clock: FakeClock, capsys: pytest.CaptureFixture[str]) -
     assert "coin_flip / up: 1 days | Brier 0.2500" in out
     assert job.main(["run", "--no-download"]) == 0  # rerun: nothing new
     assert "issued nothing; resolved []" in capsys.readouterr().out
+
+
+def test_only_the_owner_reviewed_forecasters_are_frozen() -> None:
+    """config/forecasters as frozen 2026-12-22 (DECISIONS). Any edit is a new version."""
+    frozen = load_forecasters(REPO / "config")
+    assert {f.forecaster_id: f.version[:12] for f in frozen} == {
+        "base_rate": "a7a2c762e314",
+        "coin_flip": "14a8a77ff7b5",
+        "ewma": "27047aa81550",
+        "h001_band": "bb4dfb4f8e91",
+        "har_rv_log": "557df299849c",
+        "rolling_std": "43fe0a16b742",
+    }
+    assert sum(len(f.targets) for f in frozen) == 14
+    cuts = load_cuts(REPO / "config")
+    assert all(f.vol_cut == cuts for f in frozen if "vol_high" in f.targets)

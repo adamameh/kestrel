@@ -3,8 +3,8 @@
 ## Current phase
 4E, governance on IAM. Steps 0-6 done 2026-12-22. **Steps 7-9 (research lake read + wall
 test) are scheduled after 2026-12-29**, once soft-deleted holdout objects expire.
-**5A.2** forecasting core: code done on branch `phase-5a2-forecasting`, waiting for the owner to
-run the ladder on real data. Trading is paper only. Nothing is deployed and nothing trades.
+**5A.2** forecasting core: branch `phase-5a2-forecasting`; ladder run and forecasters
+frozen by the owner 2026-12-22, next is `init` and the daily local rehearsal (not counted). Trading is paper only. Nothing is deployed and nothing trades.
 
 ## Done
 - 0 scaffold, CI, secret scanning, paper mode assertion
@@ -17,7 +17,7 @@ run the ladder on real data. Trading is paper only. Nothing is deployed and noth
 
 ## Next
 4E steps 7-9, then:
-- 5A.2 ([ANALYST_MODE.md](ANALYST_MODE.md)): owner runs ladder, freeze, init, daily rehearsal
+- 5A.2 ([ANALYST_MODE.md](ANALYST_MODE.md)): owner runs init, then the daily rehearsal
   (RUNBOOK); then the Cloud Run step (F43) starts the official ledger
 - 5A.1 macro data in parallel once terms confirmed, [DATA_SOURCES.md](DATA_SOURCES.md)
 - 5A.3 LLM analysts (after baselines run; owner approves cost)
@@ -26,17 +26,22 @@ run the ladder on real data. Trading is paper only. Nothing is deployed and noth
 ## 5A.2: tested, not tested, risks
 - Tested offline: point-in-time inputs, lock edges, tampering, known answers, and the whole job
   against a fake Alpaca.
-- The first complete real ladder run is superseded: the pass rule changed after it (DECISIONS).
-  The ladder must be run again before `freeze`. har_rv_log was added after seeing results (F51).
-- NOT tested: the ladder under the new rule on real data, a real same-day download, Pub/Sub transport for
-  forecasts, anything on Cloud Run.
+- Ladder result (reports 20261223T024138Z, pre-holdout data): har_rv_log won volatility, QLIKE
+  0.335 against EWMA 0.380 (t = 4.96). **Designed after seeing results; the forward lane is its
+  real test.** base_rate won direction, barely: Brier 0.24894 against 0.25 for the coin flip.
+  Not registered: momentum, GARCH, GJR, EGARCH, the old HAR-RV.
+- Frozen in `config/forecasters/`: 6 forecasters, 14 forecast trials (version x target): coin_flip 1,
+  base_rate 1, rolling_std 2, h001_band 2, ewma 4, har_rv_log 4.
+- NOT tested: a real same-day download (F44, first `run`), Pub/Sub transport for forecasts,
+  anything on Cloud Run.
 - Risks: band and vol forecasts start around late January 2027; the forward test finds only
   large edges (next table). "Not proven" at day 250 does not mean "no edge".
 
 ### What the forward test can detect
 Smallest true improvement found 80% of the time (`python -m kestrel_validation.forecast_power`).
 Alpha is split over the registered trials: 6 = the four references only (best case), 31 =
-every ladder model registered as well.
+every ladder model registered as well. 14 are registered, so the real figures lie between
+the two (alpha per test 0.00036, 0.00107 and 0.00214).
 
 | Trials | Days | Alpha per test | Hit rate | Brier gain | QLIKE gain |
 |---|---|---|---|---|---|
