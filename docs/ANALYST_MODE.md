@@ -74,6 +74,9 @@ scoring are deterministic code. Agents propose; governance tests and decides.
 - No forecaster joins once forecasting has started, unless a new owner-approved alpha plan
   lists its exact version (owner).
 - Forward-only. LLM forecasts are never backtested (the model may remember the outcome).
+- Proposed, not built (P06, P07 in [DECISIONS.md](DECISIONS.md)): band hit rate on days when
+  price touched the band, next to the overall rate; cross-sectional IC and rank-IC for
+  multi-symbol return forecasts.
 
 ### What the forward test can detect
 Smallest true improvement found 80% of the time (`python -m kestrel_validation.forecast_power`).
@@ -106,14 +109,26 @@ every ladder model registered as well.
   straight to paper shadow, ALERT_ONLY (see Open questions).
 - Analysts never reach the order path (rule 4).
 
+## 5A.3 additions (external ideas, unverified; design only)
+- **"Why it moved" explainer.** Written from licensed news only, every claim cited, labelled
+  "explanation, not forecast". Never scored and never an input to a forecast. Main use:
+  post-mortems on forecast misses.
+- **News sentiment, a later candidate signal.** Only headlines timestamped before the lock;
+  only if the news source's terms allow storage (Alpaca news terms not yet checked,
+  [DATA_SOURCES.md](DATA_SOURCES.md)). Each version is a trial and must pass the ladder.
+  If an LLM scores the sentiment it cannot be backtested, so how it would pass a historical
+  ladder is an open question. It also needs a new owner-approved alpha plan to join.
+
 ## Slack
 - ANALYST alerts are labelled "forecast, not a trade" and carry the analyst's track record.
 - A daily scoreboard digest. Unresolved or uncomputed values show "n/a".
 
 ## Roadmap
-After 5A works end to end on the current 4 symbols, expand toward ~25-27 diverse symbols,
-keeping 3-5 of Alpaca's 30 live slots spare. Each new symbol needs: history download,
-quality report, calendar check, and an owner-approved risk-bucket assignment.
+After 5A works end to end on the current 4 symbols, expand to the whole US market in stages
+([ARCHITECTURE.md](ARCHITECTURE.md#universe-expansion-staged)); this replaces the earlier
+~25-27 symbol target. Each new symbol still needs history, a quality report and a calendar
+check (automated at scale), and an owner-approved risk bucket before it can be traded.
+Adding symbols to the forward ledger adds tests, so it needs a new owner-approved alpha plan.
 
 ## Open questions (owner, before 5B builds filters)
 1. A forecast used as a strategy filter is LLM output that changes which orders the

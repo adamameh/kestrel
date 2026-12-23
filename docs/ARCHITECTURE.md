@@ -139,3 +139,65 @@ and per agent team.
    - Starts with an amount I'm fully prepared to lose, and the kill switch is tested
      BEFORE funding.
    - Every live order is logged and mirrored to an alert channel I can see.
+
+## Planned additions (2026-12-22, design only)
+Added after the move from CLAUDE.md; nothing here is built. Ideas come from outside sources
+and are unverified. Hard limits for everything below: it cannot modify gates, holdout, budgets
+or permissions (rule 12); it never reaches the order path (rule 4); external text is untrusted
+until verified (rule 13).
+
+### Research memory (5B, needed from day one of the research team)
+- Governance-owned, append-only knowledge base of every hypothesis, trial, result (failures
+  included), literature claim, data fault, exclusion and decision.
+- Agents read it and submit entries. They never edit or delete.
+- It is the source of truth for trial counting, so a dead idea cannot be retested under a new
+  name. To avoid two counts, it should index the existing trial registry and forecast ledger,
+  not copy them (confirm in the 5B design).
+- Literature claims stay "pending" until the citation and numbers are verified, then are
+  promoted to trusted knowledge (idea from FounderOS's promotion-gated memory; unverified).
+
+### Research coordinator (5B, kst-orchestrator)
+- Reads the memory and proposes the next experiments within the trial budget. Proposals only;
+  the harness and the owner decide.
+- Conflict to settle first: today the orchestrator account can rewrite budget counters (F08).
+  Close F08, or give the coordinator its own account, before it runs.
+
+### Combiner (later, once forecasters have forward records)
+- Signal-stacking of proven forecasts only. Combining weights are fitted, so they count as
+  trials, on top of the trials of the forecasts combined.
+- Any use in trading stays subject to the rule 4 decision (F11).
+
+### Command Center views (Phase 6)
+- Per-symbol page, read-only: chart, current forecasts, each forecaster's ledger record,
+  timestamped news links, data-quality flags.
+- "Ask about Kestrel" chat, read-only, over the ledger and scoreboard. No access to orders or
+  settings. It makes LLM calls, so it needs a cost estimate and a budget cap.
+
+### Risk and sizing (Phase 8)
+- Portfolio weights: minimum variance or risk parity with shrunk covariance (Ledoit-Wolf), not
+  classic mean-variance, which depends on noisy expected returns.
+- Size positions so the block-bootstrapped p95 drawdown stays within the owner-set limit.
+- Both live in the shared sizing module (rule 5) and are validated before use.
+
+### Universe expansion (staged)
+Replaces the earlier ~25-27 symbol target. The 30-symbol cap applies to streaming only.
+- **Stage 1: daily-bar forecasting across all US stocks and ETFs**, via the historical API.
+  - Blocker: a point-in-time universe including delisted symbols (survivorship bias). No source yet.
+  - Corporate actions at scale.
+  - SEC EDGAR fundamentals, point in time by filing date (terms check first), with automated
+    statement-analysis features.
+  - Daily bars for all; minute bars only for an active subset.
+  - Heavy compute moves to the cloud later, with owner budget approval.
+  - Scoring: cross-sectional IC and rank-IC (P07). Breadth, the number of independent
+    forecasts, is the main lever for detecting and using small edges. Stocks move together,
+    so 5,000 symbols are far fewer than 5,000 independent forecasts.
+- **Stage 2: intraday active subset** with paid live data (cost approval, rule 11).
+- **Stage 3: options.** A separate phase with its own cost, risk and paper rules. Blocked
+  until licensed options data exists.
+
+### Phase 12: public site (after Kestrel is complete)
+- Daily market news and analysis: links and our own summaries only, no buy or sell advice, and
+  a "not investment advice" notice.
+- Every post goes through the human approval queue (rule 11).
+- Blockers: news terms; Alpaca data redistribution terms; advice rules in Canada if monetized;
+  hosting and domain cost approval.

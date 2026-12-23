@@ -20,8 +20,22 @@ frozen by the owner 2026-12-22, next is `init` and the daily local rehearsal (no
 - 5A.2 ([ANALYST_MODE.md](ANALYST_MODE.md)): owner runs init, then the daily rehearsal
   (RUNBOOK); then the Cloud Run step (F43) starts the official ledger
 - 5A.1 macro data in parallel once terms confirmed, [DATA_SOURCES.md](DATA_SOURCES.md)
-- 5A.3 LLM analysts (after baselines run; owner approves cost)
-- 5B literature scout, strategy researcher, red team; backlog [HYPOTHESES.md](HYPOTHESES.md)
+- 5A.3 LLM analysts (after baselines run; owner approves cost); "why it moved" explainer;
+  news sentiment later
+- 5B research memory first, then literature scout, strategy researcher, red team, research
+  coordinator; backlog [HYPOTHESES.md](HYPOTHESES.md) (H-001 to H-007, none tested as a strategy)
+
+Later (design only, [ARCHITECTURE.md](ARCHITECTURE.md#planned-additions-2026-12-22-design-only)):
+- Combiner: once forecasters have forward records
+- 6: per-symbol page and read-only "ask about Kestrel" chat
+- 8: min-variance or risk-parity weights; sizing to a p95 drawdown limit
+- Universe: Stage 1 all US stocks and ETFs, daily bars (blocked: F52); Stage 2 intraday subset
+  with paid data; Stage 3 options (blocked: licensed data)
+- 12: public news and analysis site, after Kestrel is complete
+- Parked: business setup (DECISIONS.md)
+
+**Awaiting owner approval:** proposals P01-P07 for the harness, scorer and data rules
+([DECISIONS.md](DECISIONS.md)). None is in force.
 
 ## 5A.2: tested, not tested, risks
 - Tested offline: point-in-time inputs, lock edges, tampering, known answers, and the whole job
@@ -60,17 +74,17 @@ the two (alpha per test 0.00036, 0.00107 and 0.00214).
 ## Data constraints
 - Alpaca free plan: live websocket limited to 30 symbols, real-time is IEX only.
   Historical SIP is unaffected.
-- Revisit Algo Trader Plus only when a candidate enters paper shadow or the universe
-  exceeds ~25 symbols.
+- Revisit Algo Trader Plus only when a candidate enters paper shadow or universe Stage 2
+  (live intraday subset) starts. Stage 1 uses the historical API, which has no 30-symbol cap.
 
 ## Open follow-ups (full text in [DECISIONS.md](DECISIONS.md))
 - **4E:** F01 real-write IAM test; F02 JIT-grant exposure; F03 audit-head append-only;
   F04 steps 7-9.
 - **5A:** F05 real LLM client and real cost; F06 per-agent SA at runtime; F07 persist run
   state; F08 tamper-proof budgets; F41 publisher terms (5A.1); F42 licensed IV source; F43
-  Cloud Run forecast job; F44 first real same-day pull; F47 ledger repair command.
+  Cloud Run forecast job; F44 first real same-day pull; F47 ledger repair command; F53 news API terms.
 - **5B:** F09 research submits via Pub/Sub; F10 PBO replay cache; F11 forecast filters vs
-  rule 4 (owner decision).
+  rule 4 (owner decision); F54 research memory design.
 - **6/7:** F12 approver identity; F13 approval view; F14 alerts audit grant; F15 where the
   alert builder runs; F16 gate evidence hashes.
 - **8:** F17 session filter; F18-F20 kill switches, atomic RiskBook, gap risk and breaker;
@@ -79,6 +93,8 @@ the two (alpha per test 0.00036, 0.00107 and 0.00214).
   corporate actions before open; F31-F32 owner-only approvals, run-config hash and
   revoke-flatten; F33 no revoke/enable command.
 - **9/11:** F34 actual print time for TCA; F35 commissions.
+- **Universe / 12:** F52 point-in-time universe with delisted symbols (blocker); F55 public site
+  terms and costs.
 - **Unscheduled:** F37
   FakeDocStore vs real locks; F38 sell fee; F39 CODEOWNERS; F40 in-process seal bypass.
 

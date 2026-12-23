@@ -210,6 +210,22 @@ describes the `local` backend used by tests. Earlier "Phase 5" means 5A/5B.
 - 2026-12-22 Phase 5A.2: "calibrated p<=1" for base_rate to momentum meant "does not reach the 5% cutoff" (t = -1.66 against 1.45), not a missing cutoff. The ladder now prints the cutoff and the side.
 - 2026-12-22 Phase 5A.2 (owner ran ladder and freeze): result under the loss-difference rule, reports data/forecast_research/ladder-variance-20261223T024138Z.json (sha256 1a69f7a846d70f4c...) and ladder-prob_up-20261223T024138Z.json (sha256 297577f1a64340c4...). Volatility (QLIKE): EWMA 0.380 beat rolling_std 0.404 (t = 4.01); GARCH 0.385, GJR 0.390 and the old HAR-RV 0.944 did not beat EWMA; EGARCH 0.464 failed on the pre-registered failure limits; har_rv_log 0.335 beat EWMA (t = 4.96) and is DESIGNED AFTER SEEING RESULTS: THE FORWARD LANE IS ITS REAL TEST. Direction (Brier): base_rate 0.24894 beat the coin flip 0.25 (t = 1.85, calibrated cutoff 0.26); momentum 0.24928 did not beat base_rate.
 - 2026-12-22 Phase 5A.2 (owner): frozen for the forward ledger, fitted once on 2021-06-24 to 2025-06-17: 6 forecasters, 14 forecast trials. Versions: base_rate a7a2c762e314 (up), coin_flip 14a8a77ff7b5 (up), ewma 27047aa81550 and har_rv_log 557df299849c (inside_1, inside_165, vol_high, rv), h001_band bb4dfb4f8e91 (inside_1, inside_165), rolling_std 43fe0a16b742 (vol_high, rv). A test pins them. The files do not name their ladder reports; `freeze` takes the newest report of each kind and checks its data hashes and cutoffs, and `init` writes every ladder run, the superseded one included, into the ledger.
+- 2026-12-22 Roadmap (owner, docs only): external ideas placed in their phases, all unverified: H-005 to H-007 and the H-001 band-edge variant (HYPOTHESES.md); research memory, coordinator, combiner, dashboard views, Phase 8 sizing and Phase 12 public site (ARCHITECTURE.md); 5A.3 explainer and news sentiment (ANALYST_MODE.md). No gate, harness or config changed.
+- 2026-12-22 Roadmap (owner): the universe target is the whole US market in three stages, replacing ~25-27 symbols. The 30-symbol cap is streaming only. Stage 1 is blocked on a point-in-time universe with delisted symbols (F52).
+- 2026-12-22 PARKED until Kestrel is complete (owner), business setup: public brand candidate "Kesrit" (kesrit.com available as of 2026-12-22; alternative Tavrin / tavrin.org); "Kestrel" stays the internal codename because the name is crowded in AI trading and market signals. Before buying: trademark check (CIPO, USPTO) and social handles. Email: Microsoft 365 via GoDaddy ($11.88 first year, renews $107.88) or free forwarding; apply to Google for Startups before any paid Google Workspace. Startup credits (Google Start tier, Claude for Startups): apply when 5A.3 / Phase 12 begin, with true information only. Agents never buy or sign up (rule 11). Prices and availability are the owner's notes, not re-checked.
+
+## Proposals awaiting owner approval (rule 12)
+
+Recorded 2026-12-22. **Nothing here is in force**: gates.json, the harness, the scorer and all
+config are unchanged. Source: external ideas, unverified.
+
+- P01 [harness report] Profit attribution by time of day: first hour, midday, afternoon, close. Diagnostic only. Bucket edges must follow the session calendar (early closes).
+- P02 [harness report, later a GATE] Remove-best-N-days fragility check: result without the top 10 days and without the top 1% of days. Diagnostic now; a gate later only with an owner-set threshold, fixed before seeing the candidates it will judge.
+- P03 [harness report] Always show expectancy per trade and win/loss ratio next to win rate.
+- P04 [backtester] Reference baselines: buy-and-hold and 50/200 MA crossover. Both hold overnight and the crossover needs daily bars, while the backtester is intraday only, so they need a separate reference calculation. References, not candidates.
+- P05 [data rule] Flag every volume-based signal "not live-comparable" while live data is IEX only and history is SIP. This would also cover the existing `vwap_dist` indicator, which weights by volume. Open: flag only, or block from paper?
+- P06 [5A.2 scorer] Report the band hit rate on days when price touched the band, not only the overall inside-band rate (`inside_1`, `inside_165`). Needs the day's high and low. A touch is known only after the fact, so this is a diagnostic, not a forecast target.
+- P07 [scorer, universe Stage 1] Cross-sectional IC and rank-IC for multi-symbol return forecasts. Needs a return forecast target, and errors that allow for correlation between symbols.
 
 ## Open follow-ups
 
@@ -233,12 +249,14 @@ describes the `local` backend used by tests. Earlier "Phase 5" means 5A/5B.
 - F47 [Phase 5A.2] A crash between a ledger entry and its checkpoint closes the forecast ledger (by design). An owner-run repair command is needed before the official ledger starts.
 - F51 [Phase 5A.2] HAR-RV's QLIKE of 0.944 is best explained by zero or negative raw forecasts raised to the floor (the smallest RV in the fit window: 0.047 QQQ, 0.041 TLT, 0.144 XLE) on 31 of 5,508 symbol-days: QQQ 14, TLT 15, XLE 2, GLD 0, all 2020-03-31 to 2020-04-21, all from one refit whose window had just taken in the March 2020 crash. Read from the saved forecasts; their share of the loss was not computed (that needs the realized variances). The floor hides them from the failure count. har_rv is unchanged; the owner added har_rv_log as a separate model.
 - F50 [Phase 5A.2] The ladder has no exclusion path, and the exclusion rule (`session_fault`) looks at which bars exist, never at prices, so it would not catch a bad print or an unadjusted split. If `ladder_diagnose` finds one, the owner decides the rule first; nothing is fixed silently.
+- F53 [Phase 5A.3] Check the Alpaca news API terms (storage, LLM use, display) before the explainer or any news signal.
 
 ### Phase 5B (strategy research agents)
 
 - F09 [Phase 5B] The research CLI and run_trial still use governance_registry(); with the gcs config they refuse. Wire them to publish submissions as the research SA (no local backtests).
 - F10 [Phase 5 follow-up, owner 2026-12-21] PBO replay cost and blast radius: cache variant replays keyed by spec hash + data hash + code (git) hash so each evaluation does not re-run the whole family; a spec that cannot be replayed becomes a recorded failure in the replay matrix (counted against the candidate, never silently dropped), not a CANNOT_EVALUATE that blocks the whole family.
 - F11 [Phase 5B, owner decision] Forecast filters in strategy specs conflict with hard rule 4 and the Phase 4 gate requirement (docs/ANALYST_MODE.md, Open questions). Until decided, forecast-filtered strategies stay ALERT_ONLY (owner 2026-12-22; leaning: keep rule 4 strict). Decide before 5B. Any strategy that uses a forecast also carries that forecast's trial count (owner 2026-12-22).
+- F54 [Phase 5B] Design the research memory first (governance-owned, append-only): how it relates to the trial registry and forecast ledger (one trial count, not two) and how a renamed idea is recognised. The coordinator must not run as an account that can rewrite budgets (F08).
 
 ### Phase 6/7 (Command Center, ops)
 
@@ -272,6 +290,11 @@ describes the `local` backend used by tests. Earlier "Phase 5" means 5A/5B.
 
 - F34 [Phase 4B/9] When a 5m bucket is missing its first 1m prints, PaperTrade.entry_ts is the bucket start but the fill price is the first print that exists (not lookahead). For TCA, record the actual print time.
 - F35 [Phase 11] Commission is 0 in the approved cost file; revisit before Phase 11 (IBKR charges commissions).
+
+### Universe expansion and Phase 12
+
+- F52 [Universe Stage 1, BLOCKER] Find a point-in-time universe source that includes delisted symbols. Then corporate actions at scale and the SEC EDGAR terms check.
+- F55 [Phase 12] Before any build: news and Alpaca redistribution terms, advice rules in Canada if monetized, hosting and domain cost approval.
 
 ### Unscheduled
 

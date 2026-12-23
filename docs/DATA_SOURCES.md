@@ -71,6 +71,23 @@ Terms checked 2026-12-22. "Manual" = a person reads it; no program may fetch it.
   not read (404).
 - Post-publication performance is the primary evidence for every paper (HYPOTHESES.md).
 
+## Universe expansion and news (added 2026-12-22; NO terms read yet)
+Staging: [ARCHITECTURE.md](ARCHITECTURE.md#universe-expansion-staged). All pending.
+- **Point-in-time US universe with delisted symbols: BLOCKER for Stage 1.** Source TBD. Without
+  it, results carry survivorship bias.
+- **Corporate actions at scale:** source and coverage for the whole market not checked.
+- **SEC EDGAR fundamentals (Stage 1):** point in time by filing date, never by fiscal period
+  end; a restatement is a new vintage. Terms and access limits to check.
+- **Alpaca news API (5A.3, Phase 6, Phase 12):** check storage, LLM use, display and
+  redistribution. Headlines need a publication time before the forecast lock.
+- **Alpaca market data on a public site (Phase 12):** redistribution terms to check.
+- **Paid live data (Stage 2) and licensed options data (Stage 3):** owner cost approval.
+
+## Feed mismatch
+Live data is IEX only; history is SIP. IEX volume is a small part of the total, so a
+volume-based signal tested on SIP is not comparable live. Proposed rule: P05 in
+[DECISIONS.md](DECISIONS.md).
+
 ## Spec use
 - Macro values become typed spec indicators (no macro indicator exists yet).
 
@@ -78,6 +95,6 @@ Terms checked 2026-12-22. "Manual" = a person reads it; no program may fetch it.
 - Adding a later revision (a newer vintage) never changes any past signal.
 
 ## Later / not sources
-- SEC EDGAR: later, when single stocks are added.
+- SEC EDGAR: now planned for universe Stage 1 (above).
 - TradingView is not a data source: no public data API, and its terms prohibit automated
   and non-display use.
