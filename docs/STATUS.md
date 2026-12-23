@@ -27,6 +27,8 @@ apply 1 done 2026-12-23 (no jobs yet). Build, apply 2 and the access check come 
   news sentiment later
 - Diagnostics phase (small, before 5B; F56): build P01-P06 as reports, none a gate
   ([DECISIONS.md](DECISIONS.md)). P07 comes with universe Stage 1
+- **5B blockers** (owner, 2026-12-23; after the 5A.2b go-live, one commit each): F03 create-only
+  Phase 4E checkpoints and audit head; F60 alert on default-account roles and the re-check rule
 - 5B prerequisites: F08 tamper-proof budgets, F57 coordinator's own service account
 - 5B research memory first, then literature scout, strategy researcher, red team, research
   coordinator; backlog [HYPOTHESES.md](HYPOTHESES.md) (H-001 to H-007, none tested as a strategy)
@@ -90,13 +92,13 @@ the two (alpha per test 0.00036, 0.00107 and 0.00214).
   (live intraday subset) starts. Stage 1 uses the historical API, which has no 30-symbol cap.
 
 ## Open follow-ups (full text in [DECISIONS.md](DECISIONS.md))
-- **4E:** F01 real-write IAM test; F02 JIT-grant exposure; F03 audit-head append-only;
+- **4E:** F01 real-write IAM test; F02 JIT-grant exposure; F03 audit-head append-only (blocks 5B);
   F04 steps 7-9.
 - **5A:** F05 real LLM client and real cost; F06 per-agent SA at runtime; F07 persist run
   state; F08 tamper-proof budgets; F41 publisher terms (5A.1); F42 licensed IV source; F43
   Cloud Run forecast job (ready, not applied); F44 first real same-day pull; F53 news API terms;
   F58 corrupted snapshot.
-- **5B:** F09 research submits via Pub/Sub; F10 PBO replay cache; F11 forecast filters vs
+- **5B:** F60 default-account role alert (blocks 5B); F09 research submits via Pub/Sub; F10 PBO replay cache; F11 forecast filters vs
   rule 4 (owner decision); F54 research memory design; F56 diagnostics
   P01-P06; F57 coordinator account.
 - **6/7:** F12 approver identity; F13 approval view; F14 alerts audit grant; F15 where the
