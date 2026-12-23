@@ -17,7 +17,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final, Literal, Protocol
 
-from pydantic import ValidationError
+from pydantic import JsonValue, ValidationError
 
 from kestrel_core.audit import AuditLog
 from kestrel_core.clock import Clock
@@ -96,9 +96,10 @@ def repair_checkpoint(  # noqa: PLR0913 - keyword-only wiring
 ) -> LedgerState:
     """Write the one missing checkpoint for the named entry; return the new state."""
 
+    named: dict[str, JsonValue] = {"seq": seq, "hash": entry_hash}
+
     def note(outcome: str) -> None:
-        audit.append(actor=actor, action=ACTION, inputs={"seq": seq, "hash": entry_hash},
-                     outcome=outcome[:256])  # fmt: skip
+        audit.append(actor=actor, action=ACTION, inputs=named, outcome=outcome[:256])
 
     state = inspect_ledger(store, anchor)
     why = None
@@ -109,6 +110,13 @@ def repair_checkpoint(  # noqa: PLR0913 - keyword-only wiring
     if why is not None:
         note(f"refused: {why}")
         raise ForecastRefused(why)
+    # The crash may have come before the entry's own audit record: say what it was.
+    e = store.entries()[-1]
+    if e.hash != entry_hash:
+        raise ForecastIntegrityError("the ledger changed during the repair")
+    named["kind"] = e.kind
+    if e.kind == "void":
+        named["session"] = e.body["session"]  # every void is listed by date (owner)
     note("repairing: checkpoint added for an interrupted append")
     anchor.write(seq, entry_hash, clock.now())
     return inspect_ledger(store, anchor)

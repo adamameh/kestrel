@@ -141,9 +141,9 @@ def govern_pass(g: Governance) -> int:
     halted_all = g.switches.is_halted()
     if halted_all or g.switches.is_halted(FORECASTING_SCOPE):
         body = json.dumps({"at": now.isoformat(), "global": halted_all}).encode()
-        in_time = now <= s.close_utc + timedelta(minutes=g.lock_minutes)
-        if in_time and g.objects.create(_state(today, "halted"), body):
-            g.alert("halted", f"forecasting is halted: no forecast from {today}")
+        if now <= s.close_utc + timedelta(minutes=g.lock_minutes):
+            g.objects.create(_state(today, "halted"), body)  # why the day will be missed
+            _alert_once(g, today, "halted", f"forecasting is halted: no forecast from {today}")
 
     snap = known.snapshot if known.fetched_on == today else None
     if snap is None and now <= s.close_utc + timedelta(minutes=g.lock_minutes):
@@ -209,8 +209,11 @@ def _decide(  # noqa: PLR0913 - internal step of govern_pass
     def halted() -> bool:
         if not g.switches.is_halted(FORECASTING_SCOPE):
             return False
-        if g.objects.create(_state(day, "halted"), b"{}"):  # set since this pass began
-            g.alert("halted", f"forecasting is halted: a forecast from {day} was refused")
+        # Set since this pass began. After the lock the forecast is late, halt or not.
+        if g.clock() <= s.close_utc + timedelta(minutes=g.lock_minutes):
+            g.objects.create(_state(day, "halted"), b"{}")
+            _alert_once(g, day, "halted", f"forecasting is halted: a forecast from {day} was "
+                        "refused")  # fmt: skip
         return True
 
     try:

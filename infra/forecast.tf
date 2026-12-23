@@ -96,18 +96,18 @@ data "google_iam_policy" "forward" {
   }
   binding {
     role    = "roles/storage.objectViewer"
-    members = [for sa in local.forward_readers : "serviceAccount:${google_service_account.sa[sa].email}"]
+    members = [for sa in local.forward_readers : local.sa_member[sa]]
   }
 
   dynamic "binding" {
     for_each = local.forward_creators
     content {
       role    = "roles/storage.objectCreator"
-      members = ["serviceAccount:${google_service_account.sa[binding.value].email}"]
+      members = [local.sa_member[binding.value]]
       condition {
         title       = "only-${binding.key}-prefix"
         description = "Create only under ${binding.key}/ in the forward bucket"
-        expression  = "resource.name.startsWith(\"projects/_/buckets/${google_storage_bucket.forward.name}/objects/${binding.key}/\")"
+        expression  = "resource.name.startsWith(\"projects/_/buckets/${var.project_id}-kestrel-forward/objects/${binding.key}/\")"
       }
     }
   }
@@ -117,6 +117,8 @@ data "google_iam_policy" "forward" {
 resource "google_storage_bucket_iam_policy" "forward" {
   bucket      = google_storage_bucket.forward.name
   policy_data = data.google_iam_policy.forward.policy_data
+
+  depends_on = [google_service_account.sa]
 }
 
 # ------------------------------------------------------------------ forecast queue

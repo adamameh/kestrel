@@ -237,6 +237,7 @@ EXPECTED_IAM_BODIES: dict[tuple[str, str], Body] = {
         "for_each": "${local.sealed_bucket_grants}",
         "bucket": "${local.sealed_buckets[each.key]}",
         "policy_data": "${data.google_iam_policy.sealed[each.key].policy_data}",
+        "depends_on": ["${google_service_account.sa}"],
     },
     ("google_storage_bucket_iam_member", "research_lake_reader"): {
         "for_each": "${local.research_lake_readers}",
@@ -279,6 +280,7 @@ EXPECTED_IAM_BODIES: dict[tuple[str, str], Body] = {
     ("google_storage_bucket_iam_policy", "forward"): {
         "bucket": "${google_storage_bucket.forward.name}",
         "policy_data": "${data.google_iam_policy.forward.policy_data}",
+        "depends_on": ["${google_service_account.sa}"],
     },
     ("google_pubsub_topic_iam_member", "forecast_publish"): {
         "topic": "${google_pubsub_topic.forecasts.name}",
@@ -598,9 +600,8 @@ def test_sealed_policies_keep_only_project_owner_and_explicit_grants() -> None:
     ]
     assert pol["dynamic"] == [{"binding": {
         "for_each": "${each.value}",
-        "content": [{"role": "${binding.key}", "members": (
-            '${[for sa in binding.value : "serviceAccount:${google_service_account.sa[sa].email}"]}'
-        )}],
+        "content": [{"role": "${binding.key}",
+                     "members": "${[for sa in binding.value : local.sa_member[sa]]}"}],
     }}]  # fmt: skip
     text = tf_text()
     for convenience in ("projectViewer:", "projectEditor:", "legacyBucketReader",
@@ -613,6 +614,65 @@ def test_sealed_policies_keep_only_project_owner_and_explicit_grants() -> None:
             assert not {"governance_ledger", "holdout", "audit_head"} & set(
                 re.findall(r"google_storage_bucket\.(\w+)\.name", str(b.get("bucket")))
             ), (t, n)
+
+
+PROJECT = "kestrel-agent-518402"
+
+
+def _sealed_policy(bucket: str) -> list[tuple[str, list[str]]]:
+    """The policy Terraform sends for one sealed bucket, worked out from the .tf files."""
+    template = local("sa_member")
+    assert template == (
+        "${{for k in keys(local.service_accounts) : k => "
+        '"serviceAccount:${var.name_prefix}-${k}@${var.project_id}.iam.gserviceaccount.com"}}'
+    )
+    pol = data_body("google_iam_policy", "sealed")
+    out = [(b["role"], [m.replace("${var.project_id}", PROJECT) for m in b["members"]])
+           for b in pol["binding"]]  # fmt: skip
+    prefix = body_var("name_prefix")["default"]
+    for role, sas in local("sealed_bucket_grants")[bucket].items():
+        assert set(sas) <= set(local("service_accounts"))
+        out.append((role, [f"serviceAccount:{prefix}-{sa}@{PROJECT}.iam.gserviceaccount.com"
+                           for sa in sas]))  # fmt: skip
+    return sorted(out)
+
+
+def _sa(name: str) -> str:
+    return f"serviceAccount:kst-{name}@{PROJECT}.iam.gserviceaccount.com"
+
+
+OWNER_ROLES = [
+    ("roles/storage.legacyBucketOwner", [f"projectOwner:{PROJECT}"]),
+    ("roles/storage.legacyObjectOwner", [f"projectOwner:{PROJECT}"]),
+]
+
+
+@pytest.mark.parametrize(("bucket", "grants"), [
+    ("holdout", [("roles/storage.objectViewer", [_sa("promotion")])]),
+    ("head", [("roles/storage.objectUser", [_sa("governance")]),
+              ("roles/storage.objectViewer", [_sa("orchestrator")])]),
+    ("ledger", [("roles/storage.objectCreator", [_sa("governance")]),
+                ("roles/storage.objectViewer", [_sa("governance")])]),
+])  # fmt: skip
+def test_sealed_policies_are_unchanged_from_the_live_ones(
+    bucket: str, grants: list[tuple[str, list[str]]]
+) -> None:
+    """The live policies as the owner's plan of 2026-12-23 showed them. Written out in
+    full on purpose: changing one is an owner decision."""
+    assert _sealed_policy(bucket) == OWNER_ROLES + grants
+
+
+@pytest.mark.parametrize("name", ["sealed", "forward"])
+def test_bucket_policies_are_known_at_plan_time(name: str) -> None:
+    """A policy that refers to a managed resource is deferred to apply when that resource
+    has any pending change, so the owner could not see in the plan what it becomes."""
+    text, seen = str(data_body("google_iam_policy", name)), set[str]()
+    assert "depends_on" not in text
+    while new := set(re.findall(r"\blocal\.(\w+)", text)) - seen:
+        seen |= new
+        text += "".join(str(local(n)) for n in sorted(new))
+    assert "sa_member" in seen
+    assert not re.findall(r"\b(?:google_\w+|data|module)\.\w+", text)
 
 
 def test_the_migration_forgets_old_grants_without_revoking_them() -> None:

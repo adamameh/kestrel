@@ -256,13 +256,21 @@ def checkpoints(ledger: ForecastLedger) -> list[CheckpointResult]:
 def record_checkpoints(ledger: ForecastLedger, *, actor: str) -> list[CheckpointResult]:
     """Test what is due and write it down, one entry per planned day count."""
     due = checkpoints(ledger)
+    out: list[CheckpointResult] = []
     for days, alpha in sorted({(c.days, c.alpha) for c in due}):
-        ledger.record_checkpoint(actor=actor, run=CheckpointRun(
+        run = CheckpointRun(
             days=days, alpha=alpha, trials=ledger.trial_count(),
             tests=tuple(CheckpointTest(
                 forecaster_id=c.forecaster_id, version=c.version, target=c.target,
                 first_day=c.first_day, last_day=c.last_day, test=c.result.test,
                 mean=c.result.mean, t=c.result.t, p=c.result.p, beats_baseline=c.beats_baseline,
             ) for c in due if c.days == days),
-        ))  # fmt: skip
-    return due
+        )  # fmt: skip
+        try:
+            ledger.record_checkpoint(actor=actor, run=run)
+        except ForecastRefused:
+            if any(c.days == days for c in checkpoints(ledger)):
+                raise
+            continue  # an overlapping run recorded it first
+        out += [c for c in due if c.days == days]
+    return out

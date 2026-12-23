@@ -8,8 +8,21 @@ import pytest
 from tests.validation.forecast_world import DAYS, World, forecaster
 
 from kestrel_validation.forecast_daily import missed_sessions, record_missed, void_closed_days
-from kestrel_validation.forecast_ledger import ForecastRefused, Missed, Resolution, Void
-from kestrel_validation.forecast_scorer import checkpoints, outcome_of, resolve_due, score
+from kestrel_validation.forecast_ledger import (
+    CheckpointRun,
+    ForecastEntry,
+    ForecastRefused,
+    Missed,
+    Resolution,
+    Void,
+)
+from kestrel_validation.forecast_scorer import (
+    checkpoints,
+    outcome_of,
+    record_checkpoints,
+    resolve_due,
+    score,
+)
 
 IDS = ("coin_flip", "base_rate")
 
@@ -143,3 +156,31 @@ def _fixed(old: list[float], new: list[float]) -> object:
 
     assert len(old) == len(new) == 30
     return TestResult("dm", 30, 0.0, 0.0, 1.0)
+
+
+def test_two_overlapping_runs_record_a_checkpoint_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    w = _world(33)
+    w.at(DAYS[34], 20)
+    plan = w.ledger.plan
+    first = plan.checkpoints[0].model_copy(update={"days": 30})
+    w.ledger.plan = plan.model_copy(update={"checkpoints": (first,)})
+    monkeypatch.setattr("kestrel_validation.forecast_scorer.diebold_mariano", _fixed)
+    resolve_due(w.ledger, w.cal, w.inputs, w.clock.now(), actor="t")
+    other = w.open()
+    other.plan = w.ledger.plan
+    real = w.ledger.record_checkpoint
+
+    def refused(*, actor: str, run: CheckpointRun) -> ForecastEntry:  # noqa: ARG001
+        raise ForecastRefused("something else")
+
+    monkeypatch.setattr(w.ledger, "record_checkpoint", refused)
+    with pytest.raises(ForecastRefused, match="something else"):
+        record_checkpoints(w.ledger, actor="t")  # still due: a real refusal is not hidden
+
+    def overtaken(*, actor: str, run: CheckpointRun) -> ForecastEntry:
+        assert len(record_checkpoints(other, actor="t")) == 1
+        return real(actor=actor, run=run)
+
+    monkeypatch.setattr(w.ledger, "record_checkpoint", overtaken)
+    assert record_checkpoints(w.ledger, actor="t") == []
+    assert len(w.ledger.checkpoint_runs()) == 1

@@ -166,3 +166,28 @@ def test_append_only_anchor_never_overwrites_or_skips() -> None:
     o.data[f"{HEADS}{11:012d}.json"] = b'{"seq": 10, "hash": "x"}'
     with pytest.raises(ValueError, match="holds seq"):
         AppendOnlyAnchor(o, HEADS).position()
+
+
+def test_repairing_an_interrupted_void_names_its_date_in_the_audit_log(
+    w: ChainWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The crash comes before the void's own audit record; the owner's rule still holds."""
+    f = next(iter(w.ledger.versions().values()))
+    w.at(DAYS[2], 20)
+    w.ledger.submit(actor="t", batch=w.batch(f, DAYS[2]))
+    w.at(DAYS[4], 20)
+    w.learn(DAYS[4], DAYS[3])
+
+    def dies(*_a: Any, **_kw: Any) -> Any:
+        raise CrashError
+
+    with monkeypatch.context() as m:
+        m.setattr(InMemoryAuditLog, "append", dies)
+        with pytest.raises(CrashError):
+            w.ledger.record_void(actor="t", session=DAYS[3])
+    s = w.state()
+    assert w.repair(s.entries, s.head).status == "ok"
+    e = w.audit.entries()[-1]
+    assert (e.action, e.inputs["kind"], e.inputs["session"]) == (
+        "forecast_ledger.repair", "void", str(DAYS[3]))  # fmt: skip
+    assert w.open().voided() == {DAYS[3]}

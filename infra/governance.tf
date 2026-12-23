@@ -132,6 +132,17 @@ locals {
   }
 }
 
+# IAM member strings built from names, NOT from google_service_account.sa: a policy
+# that refers to that resource is only computed at apply whenever ANY account is
+# added, and the plan then shows every sealed policy as "(known after apply)".
+# An unknown key still fails the plan.
+locals {
+  sa_member = {
+    for k in keys(local.service_accounts) :
+    k => "serviceAccount:${var.name_prefix}-${k}@${var.project_id}.iam.gserviceaccount.com"
+  }
+}
+
 data "google_iam_policy" "sealed" {
   for_each = local.sealed_bucket_grants
 
@@ -148,7 +159,7 @@ data "google_iam_policy" "sealed" {
     for_each = each.value
     content {
       role    = binding.key
-      members = [for sa in binding.value : "serviceAccount:${google_service_account.sa[sa].email}"]
+      members = [for sa in binding.value : local.sa_member[sa]]
     }
   }
 }
@@ -158,6 +169,9 @@ resource "google_storage_bucket_iam_policy" "sealed" {
 
   bucket      = local.sealed_buckets[each.key]
   policy_data = data.google_iam_policy.sealed[each.key].policy_data
+
+  # On the resource, never on the data source (that would defer the policy again).
+  depends_on = [google_service_account.sa]
 }
 
 # Migration (4E): the per-member grants on the sealed buckets are now part of the

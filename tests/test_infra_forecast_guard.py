@@ -165,8 +165,7 @@ def test_forward_bucket_policy_is_exactly_readers_and_prefixed_creators() -> Non
                                          "scoreboard": "governance",
                                          "digest_sent": "svc-alerts"}  # fmt: skip
     pol = data_body("google_iam_policy", "forward")
-    sa = "serviceAccount:${google_service_account.sa[%s].email}"
-    readers = '${[for sa in local.forward_readers : "' + sa % "sa" + '"]}'
+    readers = "${[for sa in local.forward_readers : local.sa_member[sa]]}"
     owner = ["projectOwner:${var.project_id}"]
     assert pol["binding"] == [
         {"role": "roles/storage.legacyBucketOwner", "members": owner},
@@ -177,12 +176,12 @@ def test_forward_bucket_policy_is_exactly_readers_and_prefixed_creators() -> Non
         "for_each": "${local.forward_creators}",
         "content": [{
             "role": "roles/storage.objectCreator",
-            "members": [sa % "binding.value"],
+            "members": ["${local.sa_member[binding.value]}"],
             "condition": [{
                 "title": "only-${binding.key}-prefix",
                 "description": "Create only under ${binding.key}/ in the forward bucket",
                 "expression": 'resource.name.startsWith(\\"projects/_/buckets/'
-                '${google_storage_bucket.forward.name}/objects/${binding.key}/\\")',
+                '${var.project_id}-kestrel-forward/objects/${binding.key}/\\")',
             }],
         }],
     }}]  # fmt: skip
