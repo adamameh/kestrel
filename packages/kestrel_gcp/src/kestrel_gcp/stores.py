@@ -21,6 +21,7 @@ from kestrel_core.approvals import ConsumeOutcome, DecisionRecord, RequestRecord
 from kestrel_core.budgets import BudgetKey
 from kestrel_core.domain_types import ensure_utc
 from kestrel_core.errors import ApprovalError
+from kestrel_core.kill_switch import FORECASTING_SCOPE
 from kestrel_gcp.docstore import DocStore, Txn, check_id
 
 __all__ = [
@@ -30,8 +31,9 @@ __all__ = [
     "FirestoreKillSwitchStore",
 ]
 
-# Team kill-switch scopes seeded by scripts/seed_kill_switches.py (CLAUDE.md teams).
-DEFAULT_TEAMS: Final = ("research", "web", "trading", "opportunities")
+# Kill-switch scopes besides global, seeded by scripts/seed_kill_switches.py: the
+# CLAUDE.md teams and the forecast jobs.
+DEFAULT_TEAMS: Final = ("research", "web", "trading", "opportunities", FORECASTING_SCOPE)
 
 KILL_SWITCHES: Final = "kill_switches"
 BUDGETS: Final = "budgets"

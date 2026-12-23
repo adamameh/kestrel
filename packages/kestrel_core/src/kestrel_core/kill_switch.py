@@ -20,6 +20,7 @@ from kestrel_core.audit import AuditLog
 from kestrel_core.errors import Halted
 
 __all__ = [
+    "FORECASTING_SCOPE",
     "GLOBAL_SCOPE",
     "RISK_REDUCING",
     "ActionKind",
@@ -30,6 +31,8 @@ __all__ = [
 ]
 
 GLOBAL_SCOPE: Final = "global"
+# The forecast jobs (Phase 5A.2b). Halted: nothing is issued or accepted; scoring goes on.
+FORECASTING_SCOPE: Final = "forecasting"
 
 
 class ActionKind(StrEnum):

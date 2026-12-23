@@ -9,6 +9,7 @@ an edit and is refused. A data or ledger error raises, so the message stays queu
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Annotated, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
@@ -17,7 +18,7 @@ from kestrel_models.forecaster import FrozenForecaster
 from kestrel_validation.forecast_ledger import Batch, ForecastLedger, ForecastRefused
 from kestrel_validation.submissions import Outcome
 
-__all__ = ["BatchMessage", "VersionMessage", "decide_forecast"]
+__all__ = ["BatchMessage", "VersionMessage", "decide_forecast", "decide_unless_halted"]
 
 MAX_BYTES: Final = 200_000
 _FROZEN = ConfigDict(frozen=True, extra="forbid")
@@ -42,8 +43,23 @@ _MESSAGE: Final[TypeAdapter[VersionMessage | BatchMessage]] = TypeAdapter(
 )
 
 
+ACTOR: Final = "forecast-drain"
+HALTED: Final = "forecasting is halted"
+
+
+def decide_unless_halted(
+    raw: bytes, ledger: ForecastLedger, halted: Callable[[], bool]
+) -> tuple[Outcome, str]:
+    """The official drain's callback. The switch is read again for every message, so a
+    forecast queued before a halt is refused too, for good: it is never released later."""
+    if halted():
+        ledger.audit_refusal(ACTOR, HALTED, len(raw))
+        return Outcome.REFUSED, HALTED
+    return decide_forecast(raw, ledger)
+
+
 def decide_forecast(raw: bytes, ledger: ForecastLedger) -> tuple[Outcome, str]:
-    actor = "forecast-drain"
+    actor = ACTOR
     if len(raw) > MAX_BYTES:
         ledger.audit_refusal(actor, "message too large", len(raw))
         return Outcome.REFUSED, "message too large"

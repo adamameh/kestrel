@@ -59,11 +59,14 @@ __all__ = [
     "ForecastLedger",
     "ForecastRefused",
     "LadderRun",
+    "Missed",
+    "MissedReason",
     "Outcome",
     "Resolution",
     "forecast_store",
     "load_alpha_plan",
     "load_exclusions",
+    "session_after",
 ]
 
 PREFIX: Final = "forecasts/"
@@ -233,11 +236,31 @@ class CheckpointRun(BaseModel):
     tests: tuple[CheckpointTest, ...] = Field(min_length=1)
 
 
-Kind = Literal["ladder", "version", "batch", "resolution", "checkpoint", "exclusion"]
+MissedReason = Literal["halted", "no_data", "late"]
+
+
+class Missed(BaseModel):
+    """Versions with no forecast from ``data_session`` when its lock passed. Written
+    once; nothing is ever backfilled (owner, 5A.2b)."""
+
+    model_config = _FROZEN
+    data_session: date
+    reason: MissedReason
+    versions: tuple[str, ...] = Field(min_length=1)
+
+
+Kind = Literal["ladder", "version", "batch", "resolution", "checkpoint", "exclusion", "missed"]
 _BODY: Final[dict[str, type[BaseModel]]] = {
     "ladder": LadderRun, "version": FrozenForecaster, "batch": Batch, "resolution": Resolution,
-    "checkpoint": CheckpointRun, "exclusion": Exclusion,
+    "checkpoint": CheckpointRun, "exclusion": Exclusion, "missed": Missed,
 }  # fmt: skip
+
+
+def session_after(calendar: MarketCalendar, s: Session) -> Session:
+    nxt = calendar.session_on(calendar.exchange_date(calendar.next_open(s.close_utc)))
+    if nxt is None:
+        raise ForecastIntegrityError("calendar disagrees with itself")
+    return nxt
 
 
 class ForecastEntry(BaseModel):
@@ -489,10 +512,7 @@ class ForecastLedger:
                 raise ForecastRefused(f"{sym}: values are not the registered model's forecast")
 
     def next_session(self, s: Session) -> Session:
-        nxt = self._cal.session_on(self._cal.exchange_date(self._cal.next_open(s.close_utc)))
-        if nxt is None:
-            raise ForecastIntegrityError("calendar disagrees with itself")
-        return nxt
+        return session_after(self._cal, s)
 
     def final_at(self, s: Session) -> datetime:
         """Outcomes wait one more session (owner), so a late dividend or bar is in."""
@@ -531,6 +551,36 @@ class ForecastLedger:
                 raise ForecastRefused("already resolved")
 
         return self._append(actor, "resolution", r, check)
+
+    def missed(self) -> list[Missed]:
+        return [Missed.model_validate(e.body) for e in self.entries() if e.kind == "missed"]
+
+    def record_missed(self, *, actor: str, missed: Missed) -> ForecastEntry:
+        """The ledger checks the claim itself: the lock has passed and none of the named
+        versions, all registered in time, has a forecast from that session."""
+        m = missed
+        day = m.data_session.isoformat()
+
+        def check(cur: Sequence[ForecastEntry], now: datetime) -> None:
+            s = self._cal.session_on(m.data_session)
+            if s is None:
+                raise ForecastRefused(f"{day} is not a session")
+            lock = s.close_utc + timedelta(minutes=self.plan.lock_minutes)
+            if now <= lock:
+                raise ForecastRefused("too early: the lock has not passed")
+            if any(e.kind == "missed" and e.body["data_session"] == day for e in cur):
+                raise ForecastRefused("already recorded as missed")
+            in_time = {
+                FrozenForecaster.model_validate(e.body).version
+                for e in cur
+                if e.kind == "version" and e.timestamp <= lock
+            }
+            sent = {e.body["version"] for e in cur
+                    if e.kind == "batch" and e.body["data_session"] == day}  # fmt: skip
+            if len(set(m.versions)) != len(m.versions) or not set(m.versions) <= in_time - sent:
+                raise ForecastRefused("a named version was not due or did forecast")
+
+        return self._append(actor, "missed", m, check)
 
     def record_checkpoint(self, *, actor: str, run: CheckpointRun) -> ForecastEntry:
         def check(cur: Sequence[ForecastEntry], _now: datetime) -> None:
