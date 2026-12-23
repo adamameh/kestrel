@@ -140,6 +140,7 @@ def _slow_noise(seed: int) -> Rule:
     return rule
 
 
+@pytest.mark.slow
 def test_an_equally_good_forecaster_is_proven_at_most_at_the_planned_rate() -> None:
     """A true null: baseline and challenger are the same kind of noise. Two registered
     trials share 5%, so about 2.5% of 300 records may pass. Zero would mean the test

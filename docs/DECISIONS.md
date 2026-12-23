@@ -216,6 +216,7 @@ describes the `local` backend used by tests. Earlier "Phase 5" means 5A/5B.
 - 2026-12-22 (owner): P01, P03, P04, P05 and P06 approved as reports/diagnostics; P02 approved as a diagnostic only, with any gate decision later, after seeing it on real candidates; P07 approved but built with universe Stage 1, not now. None is a gate. Implementation is a later small phase, before 5B (F56).
 - 2026-12-22 (owner): the research coordinator gets its own service account, with no write access to budgets, gates, holdout, registry or permissions. Prerequisite for 5B, alongside F08 (F57). Terraform later: plan shown to the owner, who applies.
 - 2026-12-22 (owner): Phase 12 (public site) added to the CLAUDE.md phase list; hard rules and Phase 11 conditions unchanged.
+- 2026-12-22 Phase 5A.2: a degenerate EGARCH fit gives platform-dependent numbers (alpha about -43,982 on a Mac, -284 on Linux x86), so no test may assert a fitted value from a pathological series: overflow tests use fixed parameters, and fitted paths are tested by properties only.
 
 ## Approved diagnostics P01-P07 (owner, 2026-12-22)
 

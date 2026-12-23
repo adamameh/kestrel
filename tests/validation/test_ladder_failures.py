@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import math
 from collections.abc import Mapping
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
@@ -18,7 +19,7 @@ from tests.validation.ladder_world import cutoffs
 from kestrel_core.adjust import ActionKind, CorporateAction
 from kestrel_core.bars import Bar
 from kestrel_models import MODELS, DailySeries, FitError
-from kestrel_models.volatility import Egarch, Ewma, Garch11, GjrGarch
+from kestrel_models.volatility import _ABS_Z, Egarch, Ewma, Garch11, GjrGarch
 from kestrel_validation import ladder, ladder_diagnose
 from kestrel_validation.ladder import run_ladder, walk
 
@@ -45,16 +46,95 @@ def test_an_extreme_shock_gives_a_forecast_or_a_fit_error(name: str, ret: float,
             assert 0 < m.forecast(f, s.slice(i - 1000, i)) < float("inf")
 
 
-def test_the_old_arithmetic_overflowed_on_this_series_and_the_model_now_copes() -> None:
-    s = _shock(simulate(3, "gjr", 1050), 900, -70.0)
+# Hand-chosen, never fitted: what an optimizer returns on a degenerate fit depends on the
+# platform (alpha was about -43,982 on a Mac and -284 on Linux x86 for the same series).
+DEGENERATE = {"omega": 0.0, "alpha": -40_000.0, "gamma": 20_000.0, "beta": 0.5, "v0": 1.0}
+
+
+def _solutions(monkeypatch: pytest.MonkeyPatch, params: dict[str, float]) -> None:
+    """The optimizer "returns" exactly these parameters, from every fit window."""
+    monkeypatch.setattr(Egarch, "solutions", lambda *_: iter([dict(params)]))
+
+
+def test_the_old_arithmetic_overflows_on_degenerate_parameters(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    p = DEGENERATE
+    s = _shock(_shock(simulate(3, "gjr", 1050), 900, -70.0), 0, 0.1)  # z = 0.1 on day one
+    _solutions(monkeypatch, p)
     o = ladder_diagnose.find_overflow(s, 1000, 21)
     assert o is not None
     assert (o.symbol, o.forecast_for, o.largest) == ("SIM", s.days[1000], s.days[900])
-    assert o.params["beta"] < 1  # the |beta| rule alone would not have caught it
-    assert abs(o.params["alpha"]) > 1000
+    assert o.params == p
+    assert (o.session, o.z, o.log_var) == (s.days[0], 0.1, 0.0)
+    assert "counts a failed refit" in o.now
+    with pytest.raises(OverflowError):  # a real overflow, not a variance that fell to zero
+        math.exp(p["omega"] + p["alpha"] * (abs(o.z) - _ABS_Z) + p["gamma"] * o.z
+                 + p["beta"] * o.log_var)  # fmt: skip
+
+
+def test_the_beta_rule_alone_does_not_catch_degenerate_parameters() -> None:
+    m, s = Egarch(), simulate(3, "gjr", 1000)
+    assert abs(DEGENERATE["beta"]) < 1
+    # Same omega, beta and v0 with ordinary alpha and gamma: nothing wrong.
+    assert m._problem({**DEGENERATE, "alpha": 0.05, "gamma": -0.02}, s) is None
+    assert "explodes on its own fit window" in (m._problem(DEGENERATE, s) or "")
+
+
+def test_the_model_clamps_degenerate_parameters_and_fails_the_refit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    m, s = Egarch(), simulate(3, "gjr", 1000)
+    path = list(m._path(DEGENERATE, s))
+    assert len(path) == len(s)
+    assert any(hit for _, hit in path)
+    assert all(abs(x - math.log(DEGENERATE["v0"])) <= m.hyper["log_span"] for x, _ in path)
+    _solutions(monkeypatch, DEGENERATE)
+    with pytest.raises(FitError, match="explodes on its own fit window"):
+        m.fit(s)
+
+
+def test_the_ladder_goes_on_past_a_degenerate_egarch(monkeypatch: pytest.MonkeyPatch) -> None:
+    _solutions(monkeypatch, DEGENERATE)
+    s = _series(1000)
+    rep = run_ladder((("rolling_std",), ("egarch",), ("ewma",)), s, window=W, refit=REFIT,
+                     cutoffs=cutoffs(W, REFIT, 1000, 4))  # fmt: skip
+    egarch, ewma = rep.steps
+    assert (egarch.challenger, egarch.passed, egarch.decided_by) == ("egarch", False, None)
+    assert (ewma.incumbent, ewma.challenger) == ("rolling_std", "ewma")
+    assert ewma.decided_by is not None
+    refits = [f for f in rep.failures if f.stage == "refit"]
+    assert len(refits) == 4 * 5  # every refit of every symbol is counted
+    assert all(f.model == "egarch" and "explodes" in f.reason for f in refits)
+
+
+def _assert_handled(s: DailySeries) -> None:
+    """Accepted parameters never touch the clamp on their own window; rejected ones are
+    counted. Either way there is one usable forecast per session."""
+    m = Egarch()
+    for p in m.solutions(s.slice(0, 1000)):
+        if m._problem(p, s.slice(0, 1000)) is None:
+            assert not any(hit for _, hit in m._path(p, s.slice(0, 1000)))
     w = walk("egarch", s, 1000, 21)
-    assert len(w.forecasts) == 50
+    assert len(w.forecasts) == len(s) - 1000
+    assert all(0 < f < float("inf") for f in w.forecasts)
+    assert w.failed_refits == sum(f.stage == "refit" for f in w.failures)
+    ladder_diagnose.find_overflow(s, 1000, 21)  # may or may not find one; never raises
+
+
+def test_a_real_fit_on_a_pathological_series_is_handled_whatever_it_returns() -> None:
+    """Nothing here may depend on the optimizer's numbers: they differ by platform."""
+    _assert_handled(_shock(simulate(3, "gjr", 1050), 900, -70.0))
     assert ladder_diagnose.find_overflow(simulate(3, "gjr", 1050), 1000, 21) is None
+
+
+@pytest.mark.parametrize("alpha", [-1e300, -43_982.0, -284.14, -1.0, 0.0, 0.05, 5.0, 1e300,
+                                   float("inf"), float("nan")])  # fmt: skip
+def test_any_alpha_the_optimizer_could_return_is_handled(
+    alpha: float, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _solutions(monkeypatch, {**OK, "alpha": alpha})
+    _assert_handled(_shock(simulate(3, "gjr", 1050), 900, -70.0))
 
 
 OK = {"omega": 0.01, "alpha": 0.05, "gamma": 0.02, "beta": 0.9, "v0": 1.0}
@@ -249,7 +329,9 @@ def test_the_diagnostic_prints_where_and_why(
     monkeypatch.setattr(ladder, "load_daily", lambda *_: s)
     monkeypatch.setattr(ladder_diagnose, "load_bars", bars)
     monkeypatch.setattr(ladder_diagnose, "load_actions", lambda *_: [])
-    out = ladder_diagnose._one(("QQQ", tmp_path))
+    with monkeypatch.context() as mp:
+        _solutions(mp, DEGENERATE)
+        out = ladder_diagnose._one(("QQQ", tmp_path))
     for want in ("QQQ: first overflow at session", "z=", "alpha=", f"{s.days[900]}: return -70.00%",
                  "unadjusted 2:1 split", "READING: DATA FAULT POSSIBLE"):  # fmt: skip
         assert want in out

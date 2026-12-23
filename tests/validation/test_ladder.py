@@ -63,6 +63,7 @@ def test_rolling_std_loses_to_garch_even_at_constant_volatility() -> None:
     assert rep.losses["garch11"]["qlike"] < rep.losses["rolling_std"]["qlike"]
 
 
+@pytest.mark.slow
 def test_direction_noise_passes_at_about_the_nominal_rate() -> None:
     """One seed proves nothing for a 5% test. At a true 5%, more than 6 passes in 40
     independent pools has probability under 1%."""
