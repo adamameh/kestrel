@@ -16,15 +16,18 @@ A challenger that fails more than ``MAX_FAILED_REFITS`` of its refits or
 Each finished model/symbol walk is saved in data/forecast_research/checkpoints and reused
 only for the same data, settings, libraries and code.
 
-Pass rule (owner, 2026-12-22): one-sided p < 0.05, pooled across symbols.
-* nested pairs: Clark-West, on squared error, against cutoffs calibrated by simulation
+Pass rule (owner, 2026-12-22, after the first real run; see docs/DECISIONS.md): every pair
+is tested one-sided at 5% on its mean loss difference, QLIKE (vol) or Brier (direction),
+pooled across symbols, with HAC errors (the Diebold-Mariano statistic). The challenger's
+mean loss must also be lower.
+* nested pairs: the statistic is not normal, so its cutoffs are calibrated by simulation
   for exactly these settings (ladder_calibration.py, config/governance/ladder_cutoffs.json);
-* other pairs: Diebold-Mariano with HAC errors, on QLIKE (vol) or Brier (direction).
+* other pairs: p < 0.05.
 Two challengers on one rung share the 5% (Holm); if both pass, the lower loss survives.
 BIC on the first window only (no evaluation data) may screen out a challenger.
 
-Vol errors are divided by each symbol's mean RV in the first window, so the most
-volatile symbol does not decide the pooled squared-error test.
+Squared errors are reported, never tested. They are divided by each symbol's mean RV in
+the first window, so the most volatile symbol does not dominate them.
 
 This is research evidence; the forward ledger is the test.
 """
@@ -56,14 +59,22 @@ from kestrel_models.daily import daily_series
 from kestrel_validation.forecast_stats import (
     TestResult,
     brier,
-    clark_west,
     diebold_mariano,
     holm,
     qlike,
 )
 from kestrel_validation.ladder_calibration import LadderCutoffs, calibrated_p, load_cutoffs
 
-__all__ = ["DIRECTION", "VOLATILITY", "LadderReport", "Walk", "load_daily", "run_ladder", "walk"]
+__all__ = [
+    "DIRECTION",
+    "VOLATILITY",
+    "LadderReport",
+    "Walk",
+    "describe",
+    "load_daily",
+    "run_ladder",
+    "walk",
+]
 
 ALPHA: Final = 0.05
 WINDOW: Final = 1000
@@ -72,10 +83,11 @@ MAX_FAILED_REFITS: Final = 0.05  # share, per symbol; fixed before any real resu
 MAX_FAILED_FORECASTS: Final = 0.01
 VOLATILITY: Final = (
     ("rolling_std",), ("ewma",), ("garch11",), ("gjr_garch", "egarch"), ("har_rv",),
+    ("har_rv_log",),  # designed after seeing har_rv fail; its own rung, non-nested
 )  # fmt: skip
 DIRECTION: Final = (("coin_flip",), ("base_rate",), ("momentum",))
 # (small, large): small is large with some parameters fixed. EWMA is GARCH(1,1) with
-# omega = 0 and alpha + beta = 1. EGARCH and HAR-RV nest nothing here.
+# omega = 0 and alpha + beta = 1. EGARCH and the two HAR models nest nothing here.
 NESTED: Final = frozenset({
     ("ewma", "garch11"), ("ewma", "gjr_garch"), ("garch11", "gjr_garch"),
     ("coin_flip", "base_rate"), ("coin_flip", "momentum"), ("base_rate", "momentum"),
@@ -157,6 +169,7 @@ class Step:
     passed: bool
     note: str = ""
     p_calibrated: float | None = None  # nested pairs: the p-value the decision used
+    cutoff: float | None = None  # nested pairs: the calibrated 5% cutoff for t
 
 
 @dataclass(frozen=True)
@@ -243,17 +256,17 @@ def judge(  # noqa: PLR0913 - keyword-only settings
                 steps.append(Step(survivor, c, None, passed=False, note=f"failures: {why}"))
             elif _screened(walks[survivor], walks[c]):
                 steps.append(Step(survivor, c, None, passed=False, note="worse BIC everywhere"))
-            elif (survivor, c) in NESTED:
-                cw = clark_west(y, f[survivor], f[c])
-                tests.append((c, cw, calibrated_p(cw, cut.pair(survivor, c))))
             else:
                 dm = diebold_mariano(main[survivor], main[c])
-                tests.append((c, dm, dm.p))
+                nested = (survivor, c) in NESTED
+                p = calibrated_p(dm, cut.pair(survivor, c)) if nested else dm.p
+                tests.append((c, dm, p if dm.mean > 0 else 1.0))
         # Holm shares alpha over the whole rung, screened-out challengers included.
         ps = [p for _, _, p in tests] + [1.0] * (len(rung) - len(tests))
         ok = holm(ps, alpha)
         steps += [Step(survivor, c, t, passed=k,
-                       p_calibrated=p if (survivor, c) in NESTED else None)
+                       p_calibrated=p if (survivor, c) in NESTED else None,
+                       cutoff=cut.pair(survivor, c).t_05 if (survivor, c) in NESTED else None)
                   for (c, t, p), k in zip(tests, ok, strict=False)]  # fmt: skip
         winners = [c for (c, _, _), k in zip(tests, ok, strict=False) if k]
         if winners:
@@ -372,6 +385,21 @@ def load_daily(symbol: str, root: Path = RESEARCH_LAKE) -> DailySeries:
     return daily_series(symbol, bars, load_actions(root, [symbol]), sessions)
 
 
+def describe(st: Step) -> str:
+    """One printed line per step."""
+    t = st.decided_by
+    if t is None:
+        why = st.note
+    else:
+        why = f"mean loss {'lower' if t.mean > 0 else 'NOT lower'} ({t.mean:+.5f}), t={t.t:.2f}"
+        if st.cutoff is None:
+            why += f", p={t.p:.4f}"
+        else:
+            side = "above" if t.t > st.cutoff else "below"
+            why += f", {side} the calibrated 5% cutoff {st.cutoff:.2f}"
+    return f"{st.incumbent} -> {st.challenger}: {'PASS' if st.passed else 'fail'} ({why})"
+
+
 def refuse_sealed_rows() -> None:
     leaked = post_holdout_files(RESEARCH_LAKE, load_policy().holdout_start)
     if leaked:
@@ -400,13 +428,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         for m, ls in rep.losses.items():
             row = " ".join(f"{k}={v:.5f}" for k, v in ls.items())
             out.append(f"  {m:<12} {row} failed_refits={rep.failed_refits[m]}")
-        for st in rep.steps:
-            t = st.decided_by
-            why = st.note if t is None else f"{t.test} t={t.t:.2f} p={t.p:.4f}"
-            if st.p_calibrated is not None:
-                why += f", calibrated p<={st.p_calibrated:.4g}"
-            verdict = "PASS" if st.passed else "fail"
-            out.append(f"  {st.incumbent} -> {st.challenger}: {verdict} ({why})")
+        out += [f"  {describe(st)}" for st in rep.steps]
         out += [f"  FAILED {f.stage} {f.model} {f.symbol} {f.day}: {f.reason}"
                 for f in rep.failures[:20]]  # fmt: skip
         if len(rep.failures) > 20:

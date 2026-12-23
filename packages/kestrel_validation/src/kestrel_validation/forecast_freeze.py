@@ -31,7 +31,7 @@ VOL: Final[tuple[Target, ...]] = ("inside_1", "inside_165", "vol_high", "rv")
 
 def passed_models(reports: Sequence[dict[str, Any]], cutoffs: LadderCutoffs) -> list[str]:
     """Ladder winners, only from reports judged with exactly these calibrated cutoffs.
-    Every Clark-West pass is checked again here."""
+    Every pass is checked again here: a lower mean loss, and the pair's own cutoff."""
     out = set()
     for r in reports:
         if r.get("cutoffs") != cutoffs.sha256():
@@ -41,12 +41,15 @@ def passed_models(reports: Sequence[dict[str, Any]], cutoffs: LadderCutoffs) -> 
             if s["passed"] is not True:
                 continue
             test = s["decided_by"]
-            if (s["incumbent"], s["challenger"]) in NESTED and (
-                test["test"] != "clark_west"
-                or calibrated_p(TestResult(**test), cutoffs.pair(s["incumbent"], s["challenger"]))
-                > ALPHA
-            ):
-                raise ForecastIntegrityError(f"{s['challenger']} is under the calibrated cutoff")
+            pair = (s["incumbent"], s["challenger"])
+            if test["test"] != "diebold_mariano":
+                raise ForecastIntegrityError(f"{pair[1]} passed on another test: {test['test']}")
+            if not test["mean"] > 0:
+                raise ForecastIntegrityError(f"{pair[1]} has no lower mean loss: not a pass")
+            res = TestResult(**test)
+            p = calibrated_p(res, cutoffs.pair(*pair)) if pair in NESTED else res.p
+            if p > ALPHA:
+                raise ForecastIntegrityError(f"{pair[1]} is under the calibrated cutoff")
             out.add(str(s["challenger"]))
     return sorted(out)
 

@@ -13,6 +13,7 @@ from kestrel_models.volatility import (
     Garch11,
     GjrGarch,
     HarRv,
+    HarRvLog,
     RollingStd,
 )
 
@@ -21,7 +22,7 @@ __all__ = ["MODELS", "DailySeries", "FitError", "Fitted", "Model"]
 MODELS: Final[dict[str, Model]] = {
     m.name: m
     for m in (
-        ConstantVar(), RollingStd(), Ewma(), Garch11(), GjrGarch(), Egarch(), HarRv(),
+        ConstantVar(), RollingStd(), Ewma(), Garch11(), GjrGarch(), Egarch(), HarRv(), HarRvLog(),
         CoinFlip(), BaseRate(), Momentum(),
     )
 }  # fmt: skip

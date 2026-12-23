@@ -1,14 +1,17 @@
-"""Calibrate the ladder's Clark-West cutoffs by simulation (Phase 5A.2, owner).
+"""Calibrate the ladder's cutoffs for nested pairs by simulation (Phase 5A.2, owner).
 
     uv run python -m kestrel_validation.ladder_calibration [--reps 300] [--jobs 6]
         [--small garch11 --margin 2 --phase 2]   # redo one true model's pairs only
 
-Clark-West's normal critical values pass too many true nulls for volatility models. Here
+The tested statistic is the ladder's own: the HAC t of the mean QLIKE (vol) or Brier
+(direction) loss difference. For nested models it is not normal under the null: the larger
+model pays for estimating parameters it does not need, so t is centred below zero. Here
 every nested ladder pair is run on simulated data where the SMALL model is the truth, with
 the real ladder's shape: same sessions, window, refits, four pooled symbols, same code.
 The cutoff is the t-statistic that only the planned share of nulls exceeds, set ``margin``
 standard errors on the safe side, and the largest over the scenarios. A second, fresh set of
-simulations then measures the false-pass rate. Simulated data only; reads no lake.
+simulations then measures the false-pass rate (above the cutoff AND a lower mean loss).
+Simulated data only; reads no lake.
 
 Output: config/governance/ladder_cutoffs.json. The ladder refuses to judge without it, and
 ``freeze`` refuses a report judged with any other cutoffs.
@@ -26,13 +29,13 @@ from collections.abc import Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from datetime import date, timedelta
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, Literal
 
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from kestrel_models import MODELS, DailySeries, FitError
-from kestrel_validation.forecast_stats import TestResult, clark_west
+from kestrel_validation.forecast_stats import TestResult, brier, diebold_mariano, qlike
 
 __all__ = ["CUTOFFS_PATH", "LadderCutoffs", "PairCutoff", "calibrated_p", "fast_walk",
            "load_cutoffs", "simulate_null"]  # fmt: skip
@@ -80,6 +83,7 @@ class LadderCutoffs(BaseModel):
     refit: int
     sessions: int
     symbols: int
+    statistic: Literal["mean_loss_difference"]  # another statistic's file cannot load
     pairs: tuple[PairCutoff, ...]
     note: str
 
@@ -104,9 +108,11 @@ def load_cutoffs(path: Path | None = None) -> LadderCutoffs:
 
 
 def calibrated_p(r: TestResult, c: PairCutoff) -> float:
-    """The smallest calibrated level this statistic reaches; never below its raw p."""
-    level = 0.025 if r.t > c.t_025 else 0.05 if r.t > c.t_05 else 1.0
-    return max(level, r.p)
+    """The smallest calibrated level this statistic reaches; 1.0 means not even 5%, and
+    always 1.0 unless the mean loss is lower (a calibrated cutoff can be below zero)."""
+    if r.mean <= 0:
+        return 1.0
+    return 0.025 if r.t > c.t_025 else 0.05 if r.t > c.t_05 else 1.0
 
 
 # ------------------------------------------------------------------ simulation
@@ -169,26 +175,30 @@ def fast_walk(name: str, s: DailySeries, window: int, refit: int) -> tuple[float
     return tuple(out)
 
 
-def _one(task: tuple[str, int, int, int, int]) -> tuple[str, int, dict[str, tuple[float, float]]]:
-    """One simulated null: (t, raw p) of every larger model against the true one."""
+def _one(task: tuple[str, int, int, int, int]) -> tuple[str, int, dict[str, TestResult]]:
+    """One simulated null: the ladder's test of every larger model against the true one."""
     scenario, phase, rep, window, refit = task
     small = SCENARIOS[scenario][0]
     series = simulate_null(scenario, (20261222, phase, list(SCENARIOS).index(scenario), rep))
     vol = MODELS[small].kind == "variance"
-    scale = [math.fsum(s.rv[:window]) / window if vol else 1.0 for s in series]
-    out = [s.rv if vol else [float(r > 0) for r in s.ret] for s in series]
-    y = [[o[i] / k for o, k in zip(out, scale, strict=True)] for i in range(window, SESSIONS)]
 
-    def forecasts(name: str) -> list[list[float]]:
-        ws = [fast_walk(name, s, window, refit) for s in series]
-        return [[f / k for f, k in zip(row, scale, strict=True)] for row in zip(*ws, strict=True)]
+    def losses(name: str) -> list[float]:
+        each = []
+        for s in series:
+            f = fast_walk(name, s, window, refit)
+            each.append(
+                [qlike(a, y) for a, y in zip(f, s.rv[window:], strict=True)]
+                if vol
+                else [brier(a, r > 0) for a, r in zip(f, s.ret[window:], strict=True)]
+            )
+        return [math.fsum(day) / len(day) for day in zip(*each, strict=True)]
 
     try:
-        base = forecasts(small)
-        res = {big: clark_west(y, base, forecasts(big)) for big in LARGER[small]}
-    except FitError:  # the real ladder would stop here, so it could not pass anything
+        base = losses(small)
+        res = {big: diebold_mariano(base, losses(big)) for big in LARGER[small]}
+    except FitError:  # the real ladder counts it as failures, which never help a pass
         return scenario, phase, {}
-    return scenario, phase, {k: (r.t, r.p) for k, r in res.items()}
+    return scenario, phase, res
 
 
 def _cutoff(ts: Sequence[float], level: float, margin: float) -> float:
@@ -208,6 +218,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--small", choices=sorted(LARGER), help="redo only this true model's pairs")
     ap.add_argument("--phase", type=int, default=0, help="first of two seed sets; even")
     ap.add_argument("--out", type=Path, default=CUTOFFS_PATH)
+    ap.add_argument("--raw", type=Path, help="also save every simulated t, mean and p")
     args = ap.parse_args(argv)
     phases = (args.phase, args.phase + 1)
     kept = [p for p in load_cutoffs(args.out).pairs if p.small != args.small] if args.small else []
@@ -215,13 +226,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     t0 = time.monotonic()
     tasks = [(s, phase, r, WINDOW, REFIT)
              for r in range(args.reps) for phase in phases for s in run]  # fmt: skip
-    got: dict[tuple[str, str, int], dict[str, list[tuple[float, float]]]] = {}
+    got: dict[tuple[str, str, int], dict[str, list[TestResult]]] = {}
     failed = 0
     with ProcessPoolExecutor(args.jobs) as ex:
         for i, (s, phase, res) in enumerate(ex.map(_one, tasks, chunksize=4), start=1):
             failed += not res
-            for big, tp in res.items():
-                got.setdefault((SCENARIOS[s][0], big, phase), {}).setdefault(s, []).append(tp)
+            for big, tr in res.items():
+                got.setdefault((SCENARIOS[s][0], big, phase), {}).setdefault(s, []).append(tr)
             if i % 240 == 0:
                 sys.stdout.write(f"{i}/{len(tasks)} {time.monotonic() - t0:.0f}s\n")
                 sys.stdout.flush()
@@ -230,31 +241,37 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.small not in (None, small):
             continue
         for big in bigs:
-            cal = [[t for t, _ in v] for v in got[small, big, phases[0]].values()]
+            cal = [[r.t for r in v] for v in got[small, big, phases[0]].values()]
             fresh = got[small, big, phases[1]]
             c = PairCutoff(small=small, large=big, reps=args.reps, margin_se=args.margin,
                            t_05=max(_cutoff(v, 0.05, args.margin) for v in cal),
                            t_025=max(_cutoff(v, 0.025, args.margin) for v in cal), raw_false_pass=0,
                            false_pass=0)  # fmt: skip
 
-            def rate(v: list[tuple[float, float]], cut: float | None) -> float:
-                return sum(p <= 0.05 and (cut is None or t > cut) for t, p in v) / len(v)
+            def rate(v: list[TestResult], c: PairCutoff | None) -> float:
+                return sum((r.p if c is None else calibrated_p(r, c)) <= 0.05 for r in v) / len(v)
 
             c = c.model_copy(update={
                 "raw_false_pass": max(rate(v, None) for v in fresh.values()),
-                "false_pass": max(rate(v, c.t_05) for v in fresh.values()),
+                "false_pass": max(rate(v, c) for v in fresh.values()),
             })  # fmt: skip
             pairs.append(c)
-            detail = " ".join(f"{s}: raw {rate(v, None):.3f} cal {rate(v, c.t_05):.3f} n={len(v)}"
+            detail = " ".join(f"{s}: raw {rate(v, None):.3f} cal {rate(v, c):.3f} n={len(v)}"
                               for s, v in fresh.items())  # fmt: skip
             sys.stdout.write(f"{small} -> {big}: t05={c.t_05:.3f} t025={c.t_025:.3f} | {detail}\n")
     note = (
-        "Clark-West cutoffs for the model ladder (owner's method, 2026-12-22): simulated true "
+        "Mean loss difference (QLIKE or Brier) cutoffs for nested ladder pairs: simulated true "
         "nulls with the ladder's own shape; false_pass is measured on fresh simulations. "
         "Written by kestrel_validation.ladder_calibration; do not edit by hand."
     )
     cut = LadderCutoffs(window=WINDOW, refit=REFIT, sessions=SESSIONS, symbols=N_SYMBOLS,
-                        pairs=tuple(pairs), note=note)  # fmt: skip
+                        statistic="mean_loss_difference", pairs=tuple(pairs),
+                        note=note)  # fmt: skip
+    if args.raw:
+        args.raw.write_text(json.dumps([
+            {"small": a, "large": b, "phase": ph, "scenario": s, "t_mean_p": [
+                (r.t, r.mean, r.p) for r in v]}
+            for (a, b, ph), by in got.items() for s, v in by.items()]))  # fmt: skip
     args.out.write_text(cut.model_dump_json(indent=2) + "\n")
     sys.stdout.write(f"simulations without a fit: {failed}; {time.monotonic() - t0:.0f}s\n")
     return 0

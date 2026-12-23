@@ -26,7 +26,7 @@ __all__ = ["effect_ratio", "hit_rate", "qlike_noise"]
 
 POWER: Final = 0.8
 SYMBOLS: Final = 4
-TRIALS: Final = (6, 27)  # the four references only; every ladder model registered
+TRIALS: Final = (6, 31)  # the four references only; every ladder model registered
 
 
 def effect_ratio(days: int, alpha: float, power: float = POWER) -> float:

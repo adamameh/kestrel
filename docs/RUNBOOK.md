@@ -155,9 +155,8 @@ uv run python -m kestrel_validation.ladder      # pre-holdout data; reports in d
 # After a crash run it again: finished walks are reused from data/forecast_research/checkpoints/.
 # Read-only: where EGARCH's old arithmetic first overflowed, and whether the data looks faulty:
 #   uv run python -m kestrel_validation.ladder_diagnose
-# Only if the ladder's window, refit or data length changes (simulation, about an hour):
-#   uv run python -m kestrel_validation.ladder_calibration
-#   uv run python -m kestrel_validation.ladder_calibration --small garch11 --reps 500 --margin 2 --phase 2
+# Only if the ladder's window, refit or data length changes (simulation, 1-2 hours):
+#   uv run python -m kestrel_validation.ladder_calibration --reps 500 --margin 2 --phase 4
 uv run python scripts/forecast_job.py freeze    # writes config/forecasters/ and forecast_events.json: review
 uv run python scripts/forecast_job.py init      # registers them in data/forecast_rehearsal/
 uv run python scripts/forecast_job.py run       # every session, 20 to 60 minutes after the close

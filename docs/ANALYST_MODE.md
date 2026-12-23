@@ -33,7 +33,8 @@ scoring are deterministic code. Agents propose; governance tests and decides.
 - Built in 5A.2 (`kestrel_models`): coin flip, base rate, momentum; rolling std, EWMA, GARCH,
   GJR, EGARCH, HAR-RV; the H-001 v1 band. Parameters are frozen on pre-holdout data; a refit
   is a new version. Only references and ladder winners enter the forward ledger.
-- Nested ladder pairs must beat cutoffs calibrated by simulation to a false-pass rate of 5% or
+- Ladder pass: a lower mean QLIKE (vol) or Brier (direction) loss than the current best, and
+  significant at 5%. Nested pairs must beat cutoffs calibrated by simulation to a false-pass rate of 5% or
   less (`config/governance/ladder_cutoffs.json`); no file, no pass.
 - A model that fails is counted, never hidden: over 5% failed refits or 1% failed forecasts on
   any one symbol fails its ladder step.
@@ -76,7 +77,7 @@ scoring are deterministic code. Agents propose; governance tests and decides.
 
 ### What the forward test can detect
 Smallest true improvement found 80% of the time (`python -m kestrel_validation.forecast_power`).
-Alpha is split over the registered trials: 6 = the four references only (best case), 27 =
+Alpha is split over the registered trials: 6 = the four references only (best case), 31 =
 every ladder model registered as well.
 
 | Trials | Days | Alpha per test | Hit rate | Brier gain | QLIKE gain |
@@ -84,9 +85,9 @@ every ladder model registered as well.
 | 6 | 60 | 0.00083 | 73.7% to 86.6% | 0.056 to 0.134 | 0.115 (41%) |
 | 6 | 120 | 0.00250 | 66.0% to 78.0% | 0.026 to 0.079 | 0.072 (26%) |
 | 6 | 250 | 0.00500 | 60.6% to 70.0% | 0.011 to 0.040 | 0.047 (17%) |
-| 27 | 60 | 0.00019 | 75.7% to 88.4% | 0.066 to 0.148 | 0.128 (46%) |
-| 27 | 120 | 0.00056 | 67.9% to 80.4% | 0.032 to 0.093 | 0.082 (29%) |
-| 27 | 250 | 0.00111 | 62.1% to 72.3% | 0.015 to 0.050 | 0.053 (19%) |
+| 31 | 60 | 0.00016 | 75.9% to 88.6% | 0.067 to 0.149 | 0.130 (46%) |
+| 31 | 120 | 0.00048 | 68.0% to 80.6% | 0.033 to 0.094 | 0.083 (30%) |
+| 31 | 250 | 0.00097 | 62.2% to 72.5% | 0.015 to 0.051 | 0.054 (19%) |
 
 - Hit rate and Brier: against the coin flip. The low end assumes the four symbols are
   independent bets, the high end that they all move together; the truth is in between.

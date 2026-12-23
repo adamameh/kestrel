@@ -6,6 +6,7 @@ import math
 from dataclasses import replace
 from datetime import date, timedelta
 
+import numpy as np
 import pytest
 from tests.models.sims import simulate
 
@@ -102,3 +103,53 @@ def test_calibration_grid_with_tied_points() -> None:
     got = f.forecast(h)
     assert got["inside_1"] == 0.5
     assert got["inside_165"] == pytest.approx((20 + 0.65) / 40)
+
+
+def _log_har(seed: int, n: int) -> tuple[DailySeries, list[float]]:
+    """Log RV that follows a HAR exactly, and the true E[RV | past] of each day."""
+    r = np.random.default_rng(seed)
+    rv, mean = [1.0] * 22, [1.0] * 22
+    for _ in range(n - 22):
+        x = 0.35 * math.log(rv[-1]) + 0.35 * math.log(sum(rv[-5:]) / 5)
+        x += 0.2 * math.log(sum(rv[-22:]) / 22)
+        mean.append(math.exp(x + 0.5**2 / 2))
+        rv.append(math.exp(x + 0.5 * float(r.standard_normal())))
+    days = tuple(date(2010, 1, 1) + timedelta(i) for i in range(n))
+    return DailySeries("SIM", days, (0.1,) * n, tuple(rv)), mean
+
+
+def test_har_rv_log_recovers_the_true_conditional_mean() -> None:
+    """Catches a missing or doubled bias correction (off by 13% here)."""
+    m = MODELS["har_rv_log"]
+    s, mean = _log_har(5, 6000)
+    f = m.fit(s.slice(0, 5000))
+    assert f.params["s2"] == pytest.approx(0.25, rel=0.06)
+    ratio = [m.forecast(f, s.slice(i - 30, i)) / mean[i] for i in range(5000, 6000)]
+    assert np.mean(ratio) == pytest.approx(1.0, abs=0.03)
+    assert np.std(ratio) < 0.05
+
+
+def test_har_rv_log_stays_sane_after_a_crash_where_har_rv_hits_its_floor() -> None:
+    """The March 2020 case: a crash inside the fit window, then falling volatility."""
+    s, _ = _log_har(6, 1100)
+    crash = [40.0, 90.0, 60.0, 150.0, 80.0, 50.0, 70.0, 30.0, 25.0, 20.0]
+    after = [12.0, 9.0, 8.0, 6.0, 5.0, 5.0, 4.0, 4.0, 3.0, 3.0]
+    s = replace(s, rv=(*s.rv[:990], *crash, *after, *s.rv[1010:]))
+    old, new = (MODELS[k] for k in ("har_rv", "har_rv_log"))
+    fo, fn = old.fit(s.slice(0, 1000)), new.fit(s.slice(0, 1000))
+    days = range(1001, 1021)
+    floored = [i for i in days if old.forecast(fo, s.slice(i - 30, i)) == fo.params["floor"]]
+    assert floored
+    for i in days:
+        v = new.forecast(fn, s.slice(i - 30, i))
+        assert 0.2 < v / s.rv[i - 1] < 20
+
+
+def test_har_rv_log_refuses_what_it_cannot_fit() -> None:
+    m = MODELS["har_rv_log"]
+    with pytest.raises(FitError, match="collinear"):
+        m.fit(_flat(300, [1.0] * 300))
+    f = m.fit(S.slice(0, 700))
+    wild = f.model_copy(update={"params": {**f.params, "b0": 1e4}})
+    with pytest.raises(FitError, match="log variance"):
+        m.forecast(wild, S)

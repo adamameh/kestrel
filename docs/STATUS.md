@@ -26,16 +26,16 @@ run the ladder on real data. Trading is paper only. Nothing is deployed and noth
 ## 5A.2: tested, not tested, risks
 - Tested offline: point-in-time inputs, lock edges, tampering, known answers, and the whole job
   against a fake Alpaca.
-- The first real ladder run crashed in EGARCH; fixed on synthetic data, the real cause is unknown
-  until the owner runs `ladder_diagnose` (F50 if it is a data fault).
-- NOT tested: a complete ladder on real data, a real same-day download, Pub/Sub transport for
+- The first complete real ladder run is superseded: the pass rule changed after it (DECISIONS).
+  The ladder must be run again before `freeze`. har_rv_log was added after seeing results (F51).
+- NOT tested: the ladder under the new rule on real data, a real same-day download, Pub/Sub transport for
   forecasts, anything on Cloud Run.
 - Risks: band and vol forecasts start around late January 2027; the forward test finds only
   large edges (next table). "Not proven" at day 250 does not mean "no edge".
 
 ### What the forward test can detect
 Smallest true improvement found 80% of the time (`python -m kestrel_validation.forecast_power`).
-Alpha is split over the registered trials: 6 = the four references only (best case), 27 =
+Alpha is split over the registered trials: 6 = the four references only (best case), 31 =
 every ladder model registered as well.
 
 | Trials | Days | Alpha per test | Hit rate | Brier gain | QLIKE gain |
@@ -43,9 +43,9 @@ every ladder model registered as well.
 | 6 | 60 | 0.00083 | 73.7% to 86.6% | 0.056 to 0.134 | 0.115 (41%) |
 | 6 | 120 | 0.00250 | 66.0% to 78.0% | 0.026 to 0.079 | 0.072 (26%) |
 | 6 | 250 | 0.00500 | 60.6% to 70.0% | 0.011 to 0.040 | 0.047 (17%) |
-| 27 | 60 | 0.00019 | 75.7% to 88.4% | 0.066 to 0.148 | 0.128 (46%) |
-| 27 | 120 | 0.00056 | 67.9% to 80.4% | 0.032 to 0.093 | 0.082 (29%) |
-| 27 | 250 | 0.00111 | 62.1% to 72.3% | 0.015 to 0.050 | 0.053 (19%) |
+| 31 | 60 | 0.00016 | 75.9% to 88.6% | 0.067 to 0.149 | 0.130 (46%) |
+| 31 | 120 | 0.00048 | 68.0% to 80.6% | 0.033 to 0.094 | 0.083 (30%) |
+| 31 | 250 | 0.00097 | 62.2% to 72.5% | 0.015 to 0.051 | 0.054 (19%) |
 
 - Hit rate and Brier: against the coin flip. The low end assumes the four symbols are
   independent bets, the high end that they all move together; the truth is in between.

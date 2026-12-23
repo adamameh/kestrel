@@ -3,9 +3,9 @@
 Governance-owned, so no model supplies its own judge (rule 12). All p-values are
 one-sided: small means the CHALLENGER is better than the incumbent.
 
-* ``diebold_mariano``  mean loss difference with a Newey-West variance. For
-  non-nested pairs only: under a nested null the statistic is not normal.
-* ``clark_west``       for nested pairs (owner). Squared error only: it removes the
+* ``diebold_mariano``  mean loss difference with a Newey-West variance. Under a nested
+  null the statistic is not normal: the ladder then uses calibrated cutoffs, not p.
+* ``clark_west``       for nested pairs; not used by the ladder. Squared error only: it removes the
   noise the larger model adds by estimating parameters that are truly zero. There
   is no QLIKE version.
 * ``hac_wald_screen``  5B helper: does a new signal add to known ones IN SAMPLE? A

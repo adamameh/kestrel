@@ -32,7 +32,7 @@ def _shock(s: DailySeries, at: int, ret: float) -> DailySeries:
 # -------------------------------------------------------------------- the models
 @pytest.mark.parametrize("at", [300, 900, 998, 1100])
 @pytest.mark.parametrize("ret", [-40.0, -70.0, -300.0, 1e6])
-@pytest.mark.parametrize("name", ["egarch", "garch11", "gjr_garch", "har_rv"])
+@pytest.mark.parametrize("name", ["egarch", "garch11", "gjr_garch", "har_rv", "har_rv_log"])
 def test_an_extreme_shock_gives_a_forecast_or_a_fit_error(name: str, ret: float, at: int) -> None:
     """Regression: the first real ladder run died in EGARCH's exp()."""
     m, s = MODELS[name], _shock(simulate(3, "gjr", 1150), at, ret)

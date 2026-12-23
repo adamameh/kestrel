@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
+from statistics import NormalDist
 
 import numpy as np
 import pytest
@@ -167,18 +168,14 @@ def _judge(
 
     def result(test: str, incumbent: str, challenger: str) -> TestResult:
         compared.append((test, incumbent, challenger))
-        return TestResult(test, 30, 0.1, 1.0, ps[challenger])
+        p = ps[challenger]
+        return TestResult(test, 30, 0.1, NormalDist().inv_cdf(1 - p), p)
 
     def dm(incumbent: list[float], challenger: list[float]) -> TestResult:
         return result("dm", by_loss[incumbent[0]], by_loss[challenger[0]])
 
-    def cw(_y: object, small: list[list[float]], large: list[list[float]]) -> TestResult:
-        name = {LEVEL[m]: m for r in rungs for m in r}
-        return result("cw", name[small[0][0]], name[large[0][0]])
-
     monkeypatch.setattr(ladder, "diebold_mariano", dm)
-    monkeypatch.setattr(ladder, "clark_west", cw)
-    cut = cutoffs(30, ladder.REFIT, 60, len(SYMS), t_05=-9, t_025=-9)  # p alone decides
+    cut = cutoffs(30, ladder.REFIT, 60, len(SYMS))  # the normal cutoffs
     return ladder.judge(rungs, walks, series, window=30, cutoffs=cut), compared
 
 
@@ -222,8 +219,8 @@ def test_a_screened_challenger_still_uses_its_share_of_alpha(
             0.5,
             ("dm", "rolling_std", "garch11"),
         ),
-        ((("rolling_std",), ("ewma",), ("garch11",)), 0.01, ("cw", "ewma", "garch11")),
-        (ladder.DIRECTION, 0.5, ("cw", "coin_flip", "momentum")),
+        ((("rolling_std",), ("ewma",), ("garch11",)), 0.01, ("dm", "ewma", "garch11")),
+        (ladder.DIRECTION, 0.5, ("dm", "coin_flip", "momentum")),
     ],
 )
 def test_a_challenger_faces_the_last_survivor(

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import json
 import math
 from datetime import date, time
 from pathlib import Path
@@ -49,13 +50,25 @@ def test_missing_cutoffs_or_other_settings_stop_the_ladder(tmp_path: Path) -> No
             ladder.run_ladder(ladder.DIRECTION, s, window=750, refit=50, cutoffs=bad)
 
 
-def test_calibrated_p_is_never_looser_than_the_raw_test() -> None:
-    c = cutoffs(1, 1, 1, 1, t_05=2.0, t_025=2.5).pair("garch11", "gjr_garch")
+def test_calibrated_p_needs_the_cutoff_and_a_lower_mean_loss() -> None:
+    c = cutoffs(1, 1, 1, 1, t_05=-0.5, t_025=0.4).pair("garch11", "gjr_garch")
 
-    def p(t: float, raw: float) -> float:
-        return calibrated_p(TestResult("clark_west", 100, 0.1, t, raw), c)
+    def p(t: float, mean: float) -> float:
+        return calibrated_p(TestResult("diebold_mariano", 100, mean, t, 0.3), c)
 
-    assert (p(1.9, 0.03), p(2.1, 0.02), p(2.6, 0.005), p(9, 0.04)) == (1.0, 0.05, 0.025, 0.04)
+    assert (p(-0.6, -0.1), p(0.2, 0.1), p(0.5, 0.1)) == (1.0, 0.05, 0.025)
+    assert p(-0.2, -0.1) == 1.0  # over a cutoff below zero, but the loss is higher
+
+
+def test_a_calibration_of_another_statistic_cannot_load(tmp_path: Path) -> None:
+    """The Clark-West cutoffs of the first run must never judge a QLIKE test."""
+    old = cutoffs(1, 1, 1, 1).model_dump(mode="json")
+    f = tmp_path / "c.json"
+    for bad in ({**old, "statistic": "clark_west"},
+                {k: v for k, v in old.items() if k != "statistic"}):  # fmt: skip
+        f.write_text(json.dumps(bad))
+        with pytest.raises(FitError, match="unusable"):
+            load_cutoffs(f)
 
 
 @pytest.mark.parametrize("name", ["ewma", "garch11", "gjr_garch", "momentum"])

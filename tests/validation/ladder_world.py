@@ -15,4 +15,4 @@ def cutoffs(  # noqa: PLR0913, PLR0917 - test builder
         for a, b in sorted(NESTED)
     )  # fmt: skip
     return LadderCutoffs(window=window, refit=refit, sessions=sessions, symbols=symbols,
-                         pairs=pairs, note="test")  # fmt: skip
+                         statistic="mean_loss_difference", pairs=pairs, note="test")  # fmt: skip

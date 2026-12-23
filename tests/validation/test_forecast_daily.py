@@ -111,20 +111,22 @@ def test_freeze_takes_references_and_ladder_winners_only(tmp_path: Path) -> None
     def report(*steps: dict[str, Any]) -> dict[str, Any]:
         return {"cutoffs": cut.sha256(), "steps": list(steps)}
 
-    def step(small: str, big: str, t: float, *, passed: bool, test: str = "clark_west") -> Any:
-        r = {"test": test, "n": 1377, "mean": 0.1, "t": t, "p": 0.01}
+    def step(small: str, big: str, t: float, *, passed: bool, **kw: Any) -> Any:
+        r = {"test": "diebold_mariano", "n": 1377, "mean": 0.1, "t": t, "p": 0.01, **kw}
         return {"incumbent": small, "challenger": big, "passed": passed, "decided_by": r}
 
-    reports = [report(step("rolling_std", "garch11", 2.3, passed=True, test="diebold_mariano"),
-                      step("garch11", "har_rv", 0.1, passed=False, test="diebold_mariano")),
+    reports = [report(step("rolling_std", "garch11", 2.3, passed=True),
+                      step("garch11", "har_rv", 0.1, passed=False)),
                report(step("coin_flip", "base_rate", 2.5, passed=True))]  # fmt: skip
     # t = 2.3 has p about 0.01 but is under the calibrated 2.4: it may not enter.
     weak = report(step("garch11", "gjr_garch", 2.3, passed=True))
     with pytest.raises(ForecastIntegrityError, match="calibrated cutoff"):
         passed_models([weak], cut)
-    dm = report(step("garch11", "gjr_garch", 9.0, passed=True, test="diebold_mariano"))
+    for bad, why in (({"test": "clark_west"}, "another test"), ({"mean": -0.1}, "no lower mean")):
+        with pytest.raises(ForecastIntegrityError, match=why):
+            passed_models([report(step("garch11", "gjr_garch", 9.0, passed=True, **bad))], cut)
     with pytest.raises(ForecastIntegrityError, match="calibrated cutoff"):
-        passed_models([dm], cut)
+        passed_models([report(step("garch11", "har_rv", 9.0, passed=True, p=0.06))], cut)
     others: list[dict[str, Any]] = [{"steps": []}, {"cutoffs": "0" * 64, "steps": []}]
     for other in others:
         with pytest.raises(ForecastIntegrityError, match="other pass cutoffs"):

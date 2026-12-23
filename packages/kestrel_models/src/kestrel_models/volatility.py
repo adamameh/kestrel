@@ -12,7 +12,16 @@ from arch import arch_model
 
 from kestrel_models.base import DailySeries, FitError, Kind, Model
 
-__all__ = ["ConstantVar", "Egarch", "Ewma", "Garch11", "GjrGarch", "HarRv", "RollingStd"]
+__all__ = [
+    "ConstantVar",
+    "Egarch",
+    "Ewma",
+    "Garch11",
+    "GjrGarch",
+    "HarRv",
+    "HarRvLog",
+    "RollingStd",
+]
 
 WINDOW: Final = 20
 MONTH: Final = 22
@@ -246,3 +255,39 @@ class HarRv(Model):
     def predict(self, params: Mapping[str, float], h: DailySeries) -> float:
         c = (params["b0"], params["bd"], params["bw"], params["bm"])
         return max(params["floor"], math.fsum(a * b for a, b in zip(c, self._x(h.rv), strict=True)))
+
+
+class HarRvLog(Model):
+    """Corsi's HAR on log RV: OLS of next log RV on the logs of the last day, week (5) and
+    month (22) mean RV. exp() of a mean log is too low, so the forecast is
+    exp(prediction + s2 / 2) with s2 the residual variance (exact for normal residuals).
+    Always positive, no floor. DESIGNED AFTER SEEING har_rv FAIL (docs/DECISIONS.md)."""
+
+    name = "har_rv_log"
+    kind: ClassVar[Kind] = "variance"
+    min_fit = 250
+    min_history = MONTH
+
+    @staticmethod
+    def _x(rv: Sequence[float]) -> list[float]:
+        return [1.0, math.log(rv[-1]), math.log(math.fsum(rv[-5:]) / 5),
+                math.log(math.fsum(rv[-MONTH:]) / MONTH)]  # fmt: skip
+
+    def _fit(self, s: DailySeries) -> dict[str, float]:
+        x = np.array([self._x(s.rv[i - MONTH : i]) for i in range(MONTH, len(s))])
+        y = np.log(np.asarray(s.rv[MONTH:]))
+        try:
+            b, _, rank, _ = np.linalg.lstsq(x, y, rcond=None)
+        except np.linalg.LinAlgError as exc:
+            raise FitError(f"har_rv_log: {exc}") from exc
+        if rank < 4:
+            raise FitError("har_rv_log: collinear regressors")
+        s2 = float(np.sum((y - x @ b) ** 2)) / (len(y) - 4)
+        return {"b0": b[0], "bd": b[1], "bw": b[2], "bm": b[3], "s2": s2}
+
+    def predict(self, params: Mapping[str, float], h: DailySeries) -> float:
+        c = (params["b0"], params["bd"], params["bw"], params["bm"])
+        x = math.fsum(a * b for a, b in zip(c, self._x(h.rv), strict=True)) + params["s2"] / 2
+        if abs(x) > 700:  # exp would overflow or vanish
+            raise FitError(f"har_rv_log: log variance forecast {x:.4g}")
+        return math.exp(x)
