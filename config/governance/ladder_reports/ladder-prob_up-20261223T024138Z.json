@@ -1,0 +1,70 @@
+{
+ "kind": "prob_up",
+ "window": 1000,
+ "refit": 21,
+ "first_day": "2019-12-24",
+ "last_day": "2025-06-17",
+ "losses": {
+  "coin_flip": {
+   "brier": 0.25
+  },
+  "base_rate": {
+   "brier": 0.24894172440087145
+  },
+  "momentum": {
+   "brier": 0.24928198232037566
+  }
+ },
+ "steps": [
+  {
+   "incumbent": "coin_flip",
+   "challenger": "base_rate",
+   "decided_by": {
+    "test": "diebold_mariano",
+    "n": 1377,
+    "mean": 0.001058275599128544,
+    "t": 1.846541458894286,
+    "p": 0.032514123356242326
+   },
+   "passed": true,
+   "note": "",
+   "p_calibrated": 0.025,
+   "cutoff": 0.26018950812047925
+  },
+  {
+   "incumbent": "base_rate",
+   "challenger": "momentum",
+   "decided_by": {
+    "test": "diebold_mariano",
+    "n": 1377,
+    "mean": -0.0003402579195042118,
+    "t": -2.404849867026596,
+    "p": 0.9918447482844109
+   },
+   "passed": false,
+   "note": "",
+   "p_calibrated": 1.0,
+   "cutoff": 0.21386496540465094
+  }
+ ],
+ "survivor": "base_rate",
+ "failed_refits": {
+  "coin_flip": 0,
+  "base_rate": 0,
+  "momentum": 0
+ },
+ "data_hashes": {
+  "QQQ": "335f5c4a58530227ebef16154a8827224cca0f446c951773e9a4f117ffb6e76a",
+  "TLT": "e1c658289a5c9c0bbf135868e26d2d6b43f6dc7d54026427707c5244cad53cd3",
+  "GLD": "a5bd16d523bb6fe136a484b791f2afabe83ae2281efbc40e6127add7ba2cb256",
+  "XLE": "fc5893a42b35e74210915cc3ab1a6366a7ac7347e5c117d66678b5a9be0570b8"
+ },
+ "cutoffs": "fff73b1cca2f24fb4e80d232ef5641f4ad9175e92f4eeed8c8ddf3a9f547fa64",
+ "failures": [],
+ "libraries": {
+  "arch": "9.0.0",
+  "numpy": "2.5.5",
+  "scipy": "1.18.1",
+  "statsmodels": "0.15.0"
+ }
+}

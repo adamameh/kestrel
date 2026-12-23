@@ -31,7 +31,14 @@ from pydantic import BaseModel
 
 from kestrel_core.domain_types import ensure_utc
 
-__all__ = ["CheckpointAnchor", "HeadAnchor", "MemoryObjects", "ObjectChainStore", "Objects"]
+__all__ = [
+    "AppendOnlyAnchor",
+    "CheckpointAnchor",
+    "HeadAnchor",
+    "MemoryObjects",
+    "ObjectChainStore",
+    "Objects",
+]
 
 MAX_APPEND_ATTEMPTS: Final = 20
 
@@ -168,6 +175,73 @@ class CheckpointAnchor:
             raise ValueError(f"checkpoint {self._name} has no hash")
         return h
 
+    def position(self) -> tuple[int, str] | None:
+        """(seq, hash) of the checkpoint, None if there is none."""
+        raw = self._objects.read(self._name)
+        return None if raw is None else _position(self._name, raw)
+
     def write(self, seq: int, head: str, at: datetime) -> None:
         body = {"seq": seq, "hash": head, "written_at": ensure_utc(at).isoformat()}
         self._objects.put(self._name, json.dumps(body, sort_keys=True).encode())
+
+
+def _position(name: str, raw: bytes) -> tuple[int, str]:
+    body = json.loads(raw)
+    seq, h = body.get("seq"), body.get("hash")
+    if type(seq) is not int or seq < 1 or not isinstance(h, str):
+        raise ValueError(f"checkpoint {name} is malformed")
+    return seq, h
+
+
+class AppendOnlyAnchor:
+    """One create-only checkpoint object per entry, ``{prefix}{seq:012d}.json``
+    (Phase 5A.2b, F03 for the forecast ledger). Nothing is ever overwritten, so it
+    needs no more than objectCreator, and a retention policy can cover it. ``write``
+    refuses to leave a gap, so the newest checkpoint is found by probing."""
+
+    def __init__(self, objects: Objects, prefix: str) -> None:
+        if not prefix.endswith("/"):
+            raise ValueError("prefix must end with '/'")
+        self._objects = objects
+        self._prefix = prefix
+        self._seen = 0  # highest checkpoint seen by this process
+
+    def _name(self, seq: int) -> str:
+        return f"{self._prefix}{seq:012d}.json"
+
+    def _exists(self, seq: int) -> bool:
+        return self._objects.read(self._name(seq)) is not None
+
+    def position(self) -> tuple[int, str] | None:
+        lo, step = self._seen, 1
+        while self._exists(lo + step):
+            lo += step
+            step *= 2
+        hi = lo + step
+        while hi - lo > 1:
+            mid = (lo + hi) // 2
+            lo, hi = (mid, hi) if self._exists(mid) else (lo, mid)
+        if lo == 0:
+            return None
+        raw = self._objects.read(self._name(lo))
+        if raw is None:
+            raise ValueError(f"checkpoint {lo} disappeared")
+        seq, h = _position(self._name(lo), raw)
+        if seq != lo:
+            raise ValueError(f"checkpoint object {lo} holds seq {seq}")
+        self._seen = lo
+        return seq, h
+
+    def read(self) -> str | None:
+        at = self.position()
+        return None if at is None else at[1]
+
+    def write(self, seq: int, head: str, at: datetime) -> None:
+        if seq < 1 or (seq > 1 and not self._exists(seq - 1)):
+            raise ValueError(f"checkpoint {seq} would leave a gap")
+        body = {"seq": seq, "hash": head, "written_at": ensure_utc(at).isoformat()}
+        if self._objects.create(self._name(seq), json.dumps(body, sort_keys=True).encode()):
+            return
+        raw = self._objects.read(self._name(seq))
+        if raw is None or _position(self._name(seq), raw) != (seq, head):
+            raise ValueError(f"checkpoint {seq} already exists with another hash")

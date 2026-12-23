@@ -1,0 +1,771 @@
+{
+ "kind": "variance",
+ "window": 1000,
+ "refit": 21,
+ "first_day": "2019-12-24",
+ "last_day": "2025-06-17",
+ "losses": {
+  "rolling_std": {
+   "qlike": 0.4037444316403851,
+   "scaled_mse": 35.229755513862614
+  },
+  "ewma": {
+   "qlike": 0.3795356959070322,
+   "scaled_mse": 32.251284288454805
+  },
+  "garch11": {
+   "qlike": 0.38492212084261324,
+   "scaled_mse": 30.16640445944555
+  },
+  "gjr_garch": {
+   "qlike": 0.3901181896070115,
+   "scaled_mse": 29.849295438360183
+  },
+  "egarch": {
+   "qlike": 0.46437759433901316,
+   "scaled_mse": 32.688491341192076
+  },
+  "har_rv": {
+   "qlike": 0.943705870772271,
+   "scaled_mse": 28.07169384001991
+  },
+  "har_rv_log": {
+   "qlike": 0.33547170770636614,
+   "scaled_mse": 29.604489780993156
+  }
+ },
+ "steps": [
+  {
+   "incumbent": "rolling_std",
+   "challenger": "ewma",
+   "decided_by": {
+    "test": "diebold_mariano",
+    "n": 1377,
+    "mean": 0.02420873573335291,
+    "t": 4.012359153848936,
+    "p": 3.167514645352533e-05
+   },
+   "passed": true,
+   "note": "",
+   "p_calibrated": null,
+   "cutoff": null
+  },
+  {
+   "incumbent": "ewma",
+   "challenger": "garch11",
+   "decided_by": {
+    "test": "diebold_mariano",
+    "n": 1377,
+    "mean": -0.005386424935581115,
+    "t": -0.3550342958618366,
+    "p": 0.6386908461031173
+   },
+   "passed": false,
+   "note": "",
+   "p_calibrated": 1.0,
+   "cutoff": 3.3392787275617986
+  },
+  {
+   "incumbent": "ewma",
+   "challenger": "egarch",
+   "decided_by": null,
+   "passed": false,
+   "note": "failures: TLT: 21 of 1377 forecasts failed",
+   "p_calibrated": null,
+   "cutoff": null
+  },
+  {
+   "incumbent": "ewma",
+   "challenger": "gjr_garch",
+   "decided_by": {
+    "test": "diebold_mariano",
+    "n": 1377,
+    "mean": -0.010582493699979366,
+    "t": -0.4926992989677248,
+    "p": 0.6888481594772431
+   },
+   "passed": false,
+   "note": "",
+   "p_calibrated": 1.0,
+   "cutoff": 1.973811653520773
+  },
+  {
+   "incumbent": "ewma",
+   "challenger": "har_rv",
+   "decided_by": {
+    "test": "diebold_mariano",
+    "n": 1377,
+    "mean": -0.5641701748652387,
+    "t": -1.3273888399557607,
+    "p": 0.9076998619982646
+   },
+   "passed": false,
+   "note": "",
+   "p_calibrated": null,
+   "cutoff": null
+  },
+  {
+   "incumbent": "ewma",
+   "challenger": "har_rv_log",
+   "decided_by": {
+    "test": "diebold_mariano",
+    "n": 1377,
+    "mean": 0.04406398820066603,
+    "t": 4.9580224992421815,
+    "p": 4.0035301771139533e-07
+   },
+   "passed": true,
+   "note": "",
+   "p_calibrated": null,
+   "cutoff": null
+  }
+ ],
+ "survivor": "har_rv_log",
+ "failed_refits": {
+  "rolling_std": 0,
+  "ewma": 0,
+  "garch11": 0,
+  "gjr_garch": 0,
+  "egarch": 5,
+  "har_rv": 0,
+  "har_rv_log": 0
+ },
+ "data_hashes": {
+  "QQQ": "335f5c4a58530227ebef16154a8827224cca0f446c951773e9a4f117ffb6e76a",
+  "TLT": "e1c658289a5c9c0bbf135868e26d2d6b43f6dc7d54026427707c5244cad53cd3",
+  "GLD": "a5bd16d523bb6fe136a484b791f2afabe83ae2281efbc40e6127add7ba2cb256",
+  "XLE": "fc5893a42b35e74210915cc3ab1a6366a7ac7347e5c117d66678b5a9be0570b8"
+ },
+ "cutoffs": "fff73b1cca2f24fb4e80d232ef5641f4ad9175e92f4eeed8c8ddf3a9f547fa64",
+ "failures": [
+  {
+   "model": "egarch",
+   "symbol": "TLT",
+   "day": "2019-12-24",
+   "stage": "refit",
+   "reason": "egarch: explodes on its own fit window at 2016-11-18 (alpha -0.03352, gamma 0.02998)"
+  },
+  {
+   "model": "egarch",
+   "symbol": "TLT",
+   "day": "2019-12-24",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "TLT",
+   "day": "2019-12-26",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "TLT",
+   "day": "2019-12-27",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "TLT",
+   "day": "2019-12-30",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "TLT",
+   "day": "2019-12-31",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "TLT",
+   "day": "2020-01-02",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "TLT",
+   "day": "2020-01-03",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "TLT",
+   "day": "2020-01-06",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "TLT",
+   "day": "2020-01-07",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "TLT",
+   "day": "2020-01-08",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "TLT",
+   "day": "2020-01-09",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "TLT",
+   "day": "2020-01-10",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "TLT",
+   "day": "2020-01-13",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "TLT",
+   "day": "2020-01-14",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "TLT",
+   "day": "2020-01-15",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "TLT",
+   "day": "2020-01-16",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "TLT",
+   "day": "2020-01-17",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "TLT",
+   "day": "2020-01-21",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "TLT",
+   "day": "2020-01-22",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "TLT",
+   "day": "2020-01-23",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "TLT",
+   "day": "2020-01-24",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "TLT",
+   "day": "2020-02-26",
+   "stage": "refit",
+   "reason": "egarch: not stationary (beta 1)"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2019-12-24",
+   "stage": "refit",
+   "reason": "egarch: explodes on its own fit window at 2016-08-05 (alpha -0.03399, gamma 0.03438)"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2019-12-24",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2019-12-26",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2019-12-27",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2019-12-30",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2019-12-31",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-01-02",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-01-03",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-01-06",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-01-07",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-01-08",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-01-09",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-01-10",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-01-13",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-01-14",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-01-15",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-01-16",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-01-17",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-01-21",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-01-22",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-01-23",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-01-24",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-01-27",
+   "stage": "refit",
+   "reason": "egarch: explodes on its own fit window at 2016-05-17 (alpha -0.04487, gamma 0.02626)"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-01-27",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-01-28",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-01-29",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-01-30",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-01-31",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-02-03",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-02-04",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-02-05",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-02-06",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-02-07",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-02-10",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-02-11",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-02-12",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-02-13",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-02-14",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-02-18",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-02-19",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-02-20",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-02-21",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-02-24",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-02-25",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-02-26",
+   "stage": "refit",
+   "reason": "egarch: explodes on its own fit window at 2016-08-05 (alpha -0.03256, gamma 0.01995)"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-02-26",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-02-27",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-02-28",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-03-02",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-03-03",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-03-04",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-03-05",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-03-06",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-03-09",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-03-10",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-03-11",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-03-12",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-03-13",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-03-16",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-03-17",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-03-18",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-03-19",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-03-20",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-03-23",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-03-24",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  },
+  {
+   "model": "egarch",
+   "symbol": "GLD",
+   "day": "2020-03-25",
+   "stage": "forecast",
+   "reason": "no parameters yet"
+  }
+ ],
+ "libraries": {
+  "arch": "9.0.0",
+  "numpy": "2.5.5",
+  "scipy": "1.18.1",
+  "statsmodels": "0.15.0"
+ }
+}
