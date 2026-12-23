@@ -340,7 +340,7 @@ The holdout is closed: it ends 2026-12-18 (`holdout_end`). Data from 2026-12-21 
 lane and never becomes a holdout batch; the merge refuses a batch holding later rows.
 
 ## Phase 5A.2b: official forecast jobs (owner runs every step, in order)
-STATUS 2026-12-23: steps 1 to 4 done by the owner; step 5 is next (live state in STATUS.md).
+STATUS 2026-12-23: Part A (steps 1 to 6) done by the owner; Part B waits for the rehearsal (live state in STATUS.md).
 Jobs: `kestrel-forecast-{ingest,govern,forecast,digest}`, every 10 minutes 13:00-17:59 New York.
 
 **Part A (steps 1-6) may run before the rehearsal passes** (owner, 2026-12-23): every schedule stays
@@ -354,7 +354,7 @@ V=/Users/adam/kestrel/infra/terraform.tfvars      # gitignored; also holds alert
 export KESTREL_MODE=paper KESTREL_GCP_PROJECT_ID=$P
 ```
 
-#### Part A: infrastructure, everything paused
+#### Part A: infrastructure, everything paused (done 2026-12-23)
 1. **Apply 1** (`forecast_image_digest` not set: registry, accounts, buckets, queue, alerts; no jobs):
    ```sh
    terraform -chdir=infra plan -no-color -var-file=$V -out=tfplan | tee infra/tfplan.txt
@@ -420,7 +420,11 @@ export KESTREL_MODE=paper KESTREL_GCP_PROJECT_ID=$P
      email: this proves the alerts reach you.
    - Halt `forecasting`, `run forecast scripts.forecast_cloud,forecast`: it logs "forecasting is
      halted" and publishes nothing. Resume.
-8. **Start the ledger**: `run govern scripts.governance_job,forecast-init`, then
+   - Run `govern` once only: it fails and emails the first time each day, then exits 0. The halt test
+     logs nothing unless ingest sealed the day and it is still within 60 minutes of the close.
+   - `kill_switch.py` needs `KESTREL_AUDIT_LOG_BUCKET=$P-kestrel-audit-log` to audit and to resume.
+8. **Start the ledger**, more than 60 minutes after the close (earlier, that day itself is recorded as
+   missed) and only if step 9 follows before the next close: `run govern scripts.governance_job,forecast-init`, then
    `run govern scripts.governance_job,forecast-verify`: 6 forecasters, 14 trials, status ok.
    If init was interrupted, run it again (repair the checkpoint first if verify asks for it).
 9. **Go live** before the next close: `forecast_schedules_live = true`; plan, apply. Repeat the

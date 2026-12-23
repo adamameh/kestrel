@@ -6,7 +6,7 @@ test) are scheduled after 2026-12-29**, once soft-deleted holdout objects expire
 **5A.2** forecasting core: branch `phase-5a2-forecasting`; ladder run and forecasters
 frozen by the owner 2026-12-22; daily local rehearsal (not counted).
 **5A.2b** official jobs on Cloud Run: branch `phase-5a2b-official`, deployed with every schedule
-paused; live state below. Trading is paper only. No forecast job has run yet and nothing trades.
+paused; live state below. Trading is paper only. Only access checks have run, no forecast; nothing trades.
 
 ## 5A.2b live state (2026-12-23, reported by the owner)
 - Apply 1 done (30 added) and apply 2 done (12 added); 0 changed, 0 destroyed in both.
@@ -16,8 +16,11 @@ paused; live state below. Trading is paper only. No forecast job has run yet and
 - Default-account roles removed (`roles/editor`, `roles/cloudbuild.builds.builder`); check 1 clean
   after apply 2.
 - Scheduler retry drift fixed (`e96fb37`); a fresh plan shows "No changes".
-- **Next:** RUNBOOK "Phase 5A.2b", Part A step 5 (kill switch) and step 6 (access check).
-- **Then Part B**, only after the 2026-12-23 rehearsal passes (16:20 to 17:00 New York, run from the
+- **Part A done 2026-12-23.** Step 5: all 6 kill switches read "running" (`forecasting` created).
+  Step 6: ingest, forecast, digest and govern each 28/28 checks as expected, no FAIL.
+- F01 stays open: it is about kst-orchestrator, which step 6 does not test. For the four forecast
+  accounts, real Firestore requests now prove they read `kestrel-control` and cannot write it.
+- **Next: Part B**, only after the 2026-12-23 rehearsal passes (16:20 to 17:00 New York, run from the
   main checkout, F44): smoke test, `forecast-init`, unpause.
 - The owner runs every cloud command. Work in the worktree `.claude/worktrees/5a2b`; not pushed.
 
@@ -70,9 +73,11 @@ Later (design only, [ARCHITECTURE.md](ARCHITECTURE.md#planned-additions-2026-12-
 - Tested offline with fakes: every job end to end, void and missed days, overlapping runs, a kill
   before each write, lock edges, halts, tampered files, ledger repair, exact IAM guards. The
   owner's `terraform plan` of 2026-12-23 shows 30 to add, 0 to change, 0 to destroy.
-- NOT tested: any job run in the cloud, so no job has yet used the real GCS, Pub/Sub, Firestore or
-  Secret Manager; a scheduler starting a job; the email alerts. `check-access` proves the
-  permissions before go-live.
+- Tested in the cloud (owner, 2026-12-23): `check-access` as each of the 4 accounts, 28/28. Real
+  requests: creates in the forward bucket, Firestore reads and denied writes. Permission queries
+  only: Pub/Sub, secrets, the other buckets, changing the govern job.
+- NOT tested: any job doing its real work in the cloud (Alpaca pull, publish, drain, ledger write,
+  Slack post); reading a secret value; a scheduler starting a job; the email alerts.
 - Risks: a corrupted stored snapshot stops later ingests until fixed by hand (F58); the
   secret filter cannot see native code that writes to the output directly; a crash inside a ledger append closes the ledger
   until the owner repairs it; each run re-reads the whole ledger, slower as it grows.
@@ -104,11 +109,11 @@ the two (alpha per test 0.00036, 0.00107 and 0.00214).
   (live intraday subset) starts. Stage 1 uses the historical API, which has no 30-symbol cap.
 
 ## Open follow-ups (full text in [DECISIONS.md](DECISIONS.md))
-- **4E:** F01 real-write IAM test; F02 JIT-grant exposure; F03 audit-head append-only (blocks 5B);
+- **4E:** F01 real-write IAM test (kst-orchestrator); F02 JIT-grant exposure; F03 audit-head append-only (blocks 5B);
   F04 steps 7-9.
 - **5A:** F05 real LLM client and real cost; F06 per-agent SA at runtime; F07 persist run
   state; F08 tamper-proof budgets; F41 publisher terms (5A.1); F42 licensed IV source; F43
-  Cloud Run forecast job (ready, not applied); F44 first real same-day pull; F53 news API terms;
+  Cloud Run forecast job (applied, paused; Part B left); F44 first real same-day pull; F53 news API terms;
   F58 corrupted snapshot.
 - **5B:** F60 default-account role alert (blocks 5B); F09 research submits via Pub/Sub; F10 PBO replay cache; F11 forecast filters vs
   rule 4 (owner decision); F54 research memory design; F56 diagnostics
