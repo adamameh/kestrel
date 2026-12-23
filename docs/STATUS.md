@@ -6,7 +6,7 @@ test) are scheduled after 2026-12-29**, once soft-deleted holdout objects expire
 **5A.2** forecasting core: branch `phase-5a2-forecasting`; ladder run and forecasters
 frozen by the owner 2026-12-22; daily local rehearsal (not counted).
 **5A.2b** official jobs on Cloud Run: branch `phase-5a2b-official`, code and Terraform ready,
-**never applied**. The applies, build and access check may run now with every schedule paused;
+apply 1 done 2026-12-23 (no jobs yet). Build, apply 2 and the access check come next, all paused;
 `forecast-init` and unpausing wait for the 2026-12-23 rehearsal to pass (F44). Trading is paper only. Nothing is deployed and nothing trades.
 
 ## Done
@@ -57,7 +57,7 @@ Later (design only, [ARCHITECTURE.md](ARCHITECTURE.md#planned-additions-2026-12-
 - Tested offline with fakes: every job end to end, void and missed days, overlapping runs, a kill
   before each write, lock edges, halts, tampered files, ledger repair, exact IAM guards. The
   owner's `terraform plan` of 2026-12-23 shows 30 to add, 0 to change, 0 to destroy.
-- NOT tested: `terraform apply`, the Docker build, any request to the real GCS, Pub/Sub, Firestore,
+- NOT tested: apply 2, the Docker build, any request to the real GCS, Pub/Sub, Firestore,
   Cloud Run or Scheduler, the email alerts. `check-access` proves the permissions before go-live.
 - Risks: a corrupted stored snapshot stops later ingests until fixed by hand (F58); the
   secret filter cannot see native code that writes to the output directly; a crash inside a ledger append closes the ledger

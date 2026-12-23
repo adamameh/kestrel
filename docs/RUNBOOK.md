@@ -340,7 +340,7 @@ The holdout is closed: it ends 2026-12-18 (`holdout_end`). Data from 2026-12-21 
 lane and never becomes a holdout batch; the merge refuses a batch holding later rows.
 
 ## Phase 5A.2b: official forecast jobs (owner runs every step, in order)
-STATUS: NOT APPLIED. No step below has been run yet.
+STATUS 2026-12-23: steps 1 and 2 done by the owner (apply 1: 30 added, 0 changed, 0 destroyed).
 Jobs: `kestrel-forecast-{ingest,govern,forecast,digest}`, every 10 minutes 13:00-17:59 New York.
 
 **Part A (steps 1-6) may run before the rehearsal passes** (owner, 2026-12-23): every schedule stays
@@ -370,6 +370,13 @@ export KESTREL_MODE=paper KESTREL_GCP_PROJECT_ID=$P
    ```
    An Editor or Cloud Build role there could change the govern job: remove it before going on.
    Leave Google's `service-...@gcp-sa-...` agents alone.
+   Found and removed by the owner on 2026-12-23, after apply 1 (Kestrel uses neither account):
+   `roles/editor` on `340924191830-compute@developer.gserviceaccount.com` and
+   `roles/cloudbuild.builds.builder` on `340924191830@cloudbuild.gserviceaccount.com`. If one returns:
+   ```sh
+   gcloud projects remove-iam-policy-binding $P --condition=None \
+     --member="serviceAccount:ACCOUNT" --role="ROLE"
+   ```
    `gcloud storage buckets get-iam-policy gs://$P-kestrel-forward` must show four conditions.
 3. **Build** one commit (it must contain the secret filter, F59), with its own build config:
    ```sh
