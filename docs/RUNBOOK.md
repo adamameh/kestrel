@@ -340,12 +340,12 @@ The holdout is closed: it ends 2026-12-18 (`holdout_end`). Data from 2026-12-21 
 lane and never becomes a holdout batch; the merge refuses a batch holding later rows.
 
 ## Phase 5A.2b: official forecast jobs (owner runs every step, in order)
-STATUS 2026-12-23: Part A (steps 1 to 6) done by the owner; Part B waits for the rehearsal (live state in STATUS.md).
+STATUS 2026-12-23: Part A (steps 1 to 6), the rehearsal and the smoke test (step 7) done by the owner; next is step 8 (live state in STATUS.md).
 Jobs: `kestrel-forecast-{ingest,govern,forecast,digest}`, every 10 minutes 13:00-17:59 New York.
 
 **Part A (steps 1-6) may run before the rehearsal passes** (owner, 2026-12-23): every schedule stays
 paused and no ledger exists. **Part B (steps 7-10) waits until the local rehearsal has passed**
-(F44: a real same-day download). Never run `forecast-init` or unpause before that.
+(F44: a real same-day download; passed 2026-12-23). Never run `forecast-init` or unpause before that.
 
 Every step uses these, from the repository root of the branch being deployed:
 ```sh
@@ -414,7 +414,7 @@ export KESTREL_MODE=paper KESTREL_GCP_PROJECT_ID=$P
    Stop here until the rehearsal has passed.
 
 #### Part B: only after the rehearsal passed
-7. **Smoke test** on a session day, 20 to 60 minutes after the close, before the ledger exists:
+7. **Smoke test** (passed 2026-12-23) on a session day, 20 to 60 minutes after the close, before the ledger exists:
    - `run ingest scripts.forecast_cloud,ingest` seals the day.
    - `run govern scripts.governance_job,forecast-govern` must fail, with a `not_initialised`
      email: this proves the alerts reach you.

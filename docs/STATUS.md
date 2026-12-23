@@ -4,9 +4,9 @@
 4E, governance on IAM. Steps 0-6 done 2026-12-22. **Steps 7-9 (research lake read + wall
 test) are scheduled after 2026-12-29**, once soft-deleted holdout objects expire.
 **5A.2** forecasting core: branch `phase-5a2-forecasting`; ladder run and forecasters
-frozen by the owner 2026-12-22; daily local rehearsal (not counted).
+frozen by the owner 2026-12-22; local rehearsal passed 2026-12-23 (not counted).
 **5A.2b** official jobs on Cloud Run: branch `phase-5a2b-official`, deployed with every schedule
-paused; live state below. Trading is paper only. Only access checks have run, no forecast; nothing trades.
+paused; live state below. Trading is paper only. Access checks and the smoke test have run; no official forecast yet; nothing trades.
 
 ## 5A.2b live state (2026-12-23, reported by the owner)
 - Apply 1 done (30 added) and apply 2 done (12 added); 0 changed, 0 destroyed in both.
@@ -20,8 +20,13 @@ paused; live state below. Trading is paper only. Only access checks have run, no
   Step 6: ingest, forecast, digest and govern each 28/28 checks as expected, no FAIL.
 - F01 stays open: it is about kst-orchestrator, which step 6 does not test. For the four forecast
   accounts, real Firestore requests now prove they read `kestrel-control` and cannot write it.
-- **Next: Part B**, only after the 2026-12-23 rehearsal passes (16:20 to 17:00 New York, run from the
-  main checkout, F44): smoke test, `forecast-init`, unpause.
+- **Rehearsal passed 2026-12-23**, 16:21 New York (local, main checkout, exit 0): base_rate and
+  coin_flip issued; the first real same-day pull worked (F44 closed).
+- **Smoke test passed 2026-12-23** (Part B step 7, before 17:00): cloud ingest OK; with `forecasting`
+  halted the forecast job sent nothing ("forecasting is halted"); govern failed with
+  `not_initialised` as intended and the alert email arrived. All 6 switches are back to running.
+- **Next: Part B steps 8 and 9**: `forecast-init` and `forecast-verify`, then unpause before the next
+  close. Step 10 (Slack) follows once a scoreboard exists.
 - The owner runs every cloud command. Work in the worktree `.claude/worktrees/5a2b`; not pushed.
 
 ## Done
@@ -65,7 +70,7 @@ Later (design only, [ARCHITECTURE.md](ARCHITECTURE.md#planned-additions-2026-12-
   Not registered: momentum, GARCH, GJR, EGARCH, the old HAR-RV.
 - Frozen in `config/forecasters/`: 6 forecasters, 14 forecast trials (version x target): coin_flip 1,
   base_rate 1, rolling_std 2, h001_band 2, ewma 4, har_rv_log 4.
-- NOT tested: a real same-day download (F44, first `run`).
+- Tested for real: the same-day download, in the 2026-12-23 rehearsal (F44), on one regular session.
 - Risks: band and vol forecasts start around late January 2027; the forward test finds only
   large edges (next table). "Not proven" at day 250 does not mean "no edge".
 
@@ -76,8 +81,10 @@ Later (design only, [ARCHITECTURE.md](ARCHITECTURE.md#planned-additions-2026-12-
 - Tested in the cloud (owner, 2026-12-23): `check-access` as each of the 4 accounts, 28/28. Real
   requests: creates in the forward bucket, Firestore reads and denied writes. Permission queries
   only: Pub/Sub, secrets, the other buckets, changing the govern job.
-- NOT tested: any job doing its real work in the cloud (Alpaca pull, publish, drain, ledger write,
-  Slack post); reading a secret value; a scheduler starting a job; the email alerts.
+- Smoke test (owner, 2026-12-23): the real ingest, the forecasting halt, and one alert email
+  (`not_initialised`).
+- NOT tested: publish, drain, ledger write and Slack post in the cloud; a scheduler starting a job;
+  the other email alerts.
 - Risks: a corrupted stored snapshot stops later ingests until fixed by hand (F58); the
   secret filter cannot see native code that writes to the output directly; a crash inside a ledger append closes the ledger
   until the owner repairs it; each run re-reads the whole ledger, slower as it grows.
@@ -113,7 +120,7 @@ the two (alpha per test 0.00036, 0.00107 and 0.00214).
   F04 steps 7-9.
 - **5A:** F05 real LLM client and real cost; F06 per-agent SA at runtime; F07 persist run
   state; F08 tamper-proof budgets; F41 publisher terms (5A.1); F42 licensed IV source; F43
-  Cloud Run forecast job (applied, paused; Part B left); F44 first real same-day pull; F53 news API terms;
+  Cloud Run forecast job (applied, paused; Part B steps 8-10 left); F53 news API terms;
   F58 corrupted snapshot.
 - **5B:** F60 default-account role alert (blocks 5B); F09 research submits via Pub/Sub; F10 PBO replay cache; F11 forecast filters vs
   rule 4 (owner decision); F54 research memory design; F56 diagnostics
