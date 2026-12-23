@@ -6,7 +6,8 @@ test) are scheduled after 2026-12-29**, once soft-deleted holdout objects expire
 **5A.2** forecasting core: branch `phase-5a2-forecasting`; ladder run and forecasters
 frozen by the owner 2026-12-22; daily local rehearsal (not counted).
 **5A.2b** official jobs on Cloud Run: branch `phase-5a2b-official`, code and Terraform ready,
-**never applied**. The first apply waits for the 2026-12-23 rehearsal to pass (F44). Trading is paper only. Nothing is deployed and nothing trades.
+**never applied**. The applies, build and access check may run now with every schedule paused;
+`forecast-init` and unpausing wait for the 2026-12-23 rehearsal to pass (F44). Trading is paper only. Nothing is deployed and nothing trades.
 
 ## Done
 - 0 scaffold, CI, secret scanning, paper mode assertion
@@ -19,8 +20,8 @@ frozen by the owner 2026-12-22; daily local rehearsal (not counted).
 
 ## Next
 4E steps 7-9, then:
-- 5A.2b: rehearsal passes, then the owner follows the go-live checklist in the RUNBOOK
-  ("Phase 5A.2b: official forecast jobs"); its first run starts the official ledger
+- 5A.2b: go-live checklist in the RUNBOOK ("Phase 5A.2b: official forecast jobs"): part A now,
+  part B after the rehearsal passes; `forecast-init` starts the official ledger
 - 5A.1 macro data in parallel once terms confirmed, [DATA_SOURCES.md](DATA_SOURCES.md)
 - 5A.3 LLM analysts (after baselines run; owner approves cost); "why it moved" explainer;
   news sentiment later
@@ -58,8 +59,8 @@ Later (design only, [ARCHITECTURE.md](ARCHITECTURE.md#planned-additions-2026-12-
   owner's `terraform plan` of 2026-12-23 shows 30 to add, 0 to change, 0 to destroy.
 - NOT tested: `terraform apply`, the Docker build, any request to the real GCS, Pub/Sub, Firestore,
   Cloud Run or Scheduler, the email alerts. `check-access` proves the permissions before go-live.
-- Risks: a corrupted stored snapshot stops later ingests until fixed by hand (F58); error text is
-  logged without a general secret filter (F59); a crash inside a ledger append closes the ledger
+- Risks: a corrupted stored snapshot stops later ingests until fixed by hand (F58); the
+  secret filter cannot see native code that writes to the output directly; a crash inside a ledger append closes the ledger
   until the owner repairs it; each run re-reads the whole ledger, slower as it grows.
 
 ### What the forward test can detect
@@ -94,7 +95,7 @@ the two (alpha per test 0.00036, 0.00107 and 0.00214).
 - **5A:** F05 real LLM client and real cost; F06 per-agent SA at runtime; F07 persist run
   state; F08 tamper-proof budgets; F41 publisher terms (5A.1); F42 licensed IV source; F43
   Cloud Run forecast job (ready, not applied); F44 first real same-day pull; F53 news API terms;
-  F58 corrupted snapshot; F59 secret filter for job errors.
+  F58 corrupted snapshot.
 - **5B:** F09 research submits via Pub/Sub; F10 PBO replay cache; F11 forecast filters vs
   rule 4 (owner decision); F54 research memory design; F56 diagnostics
   P01-P06; F57 coordinator account.

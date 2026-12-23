@@ -342,11 +342,25 @@ lane and never becomes a holdout batch; the merge refuses a batch holding later 
 ## Phase 5A.2b: official forecast jobs (owner runs every step, in order)
 STATUS: NOT APPLIED. No step below has been run yet.
 Jobs: `kestrel-forecast-{ingest,govern,forecast,digest}`, every 10 minutes 13:00-17:59 New York.
-`P=kestrel-agent-518402 R=us-central1`
 
-0. The local rehearsal on 2026-12-23 passed (F44: a real same-day download).
-1. **Apply 1** (digest still empty: registry, accounts, buckets, queue, alerts; no jobs):
-   `terraform plan -out=tfplan`, review: **0 to destroy, 0 to replace**; then `terraform apply tfplan`.
+**Part A (steps 1-6) may run before the rehearsal passes** (owner, 2026-12-23): every schedule stays
+paused and no ledger exists. **Part B (steps 7-10) waits until the local rehearsal has passed**
+(F44: a real same-day download). Never run `forecast-init` or unpause before that.
+
+Every step uses these, from the repository root of the branch being deployed:
+```sh
+P=kestrel-agent-518402 R=us-central1
+V=/Users/adam/kestrel/infra/terraform.tfvars      # gitignored; also holds alert_email
+export KESTREL_MODE=paper KESTREL_GCP_PROJECT_ID=$P
+```
+
+#### Part A: infrastructure, everything paused
+1. **Apply 1** (`forecast_image_digest` not set: registry, accounts, buckets, queue, alerts; no jobs):
+   ```sh
+   terraform -chdir=infra plan -no-color -var-file=$V -out=tfplan | tee infra/tfplan.txt
+   ```
+   Expect **30 to add, 0 to change, 0 to destroy**; anything else: stop. Then apply exactly that plan:
+   `terraform -chdir=infra apply tfplan`
    New APIs may need a few minutes; if it fails on that, plan and apply again.
 2. **No default account may hold a broad role** (enabling APIs can create one). Must print nothing:
    ```sh
@@ -357,7 +371,7 @@ Jobs: `kestrel-forecast-{ingest,govern,forecast,digest}`, every 10 minutes 13:00
    An Editor or Cloud Build role there could change the govern job: remove it before going on.
    Leave Google's `service-...@gcp-sa-...` agents alone.
    `gcloud storage buckets get-iam-policy gs://$P-kestrel-forward` must show four conditions.
-3. **Build** one commit, with the build config taken from that commit too:
+3. **Build** one commit (it must contain the secret filter, F59), with its own build config:
    ```sh
    C=$(git rev-parse HEAD); D=$(mktemp -d)
    git archive --format=tar.gz -o $D/src.tgz $C
@@ -368,10 +382,13 @@ Jobs: `kestrel-forecast-{ingest,govern,forecast,digest}`, every 10 minutes 13:00
      --format='value(image_summary.digest)'
    ```
    Tags cannot be moved: a commit builds once.
-4. **Apply 2**, outside 13:00-17:59 New York: `forecast_image_digest = "sha256:..."` in tfvars; plan,
-   apply. All four must read PAUSED: `gcloud scheduler jobs list --location=$R --project=$P`
-5. **Seed the switch** (creates only what is missing): `scripts/seed_kill_switches.py`, then `--apply`.
-   `scripts/kill_switch.py status` must show global and forecasting not halted.
+4. **Apply 2**, outside 13:00-17:59 New York (a new schedule may be live for a moment before it is
+   paused): add `forecast_image_digest = "sha256:..."` to the tfvars file and leave
+   `forecast_schedules_live` and `forecast_digest_live` out. Plan and apply as in step 1; expect
+   **12 to add** (4 jobs, 4 invoker grants, 4 schedules), 0 to change, 0 to destroy.
+   All four must read PAUSED: `gcloud scheduler jobs list --location=$R --project=$P`
+5. **Seed the switch** (creates only what is missing): `uv run python scripts/seed_kill_switches.py`,
+   then again with `--apply`. `uv run python scripts/kill_switch.py status` must show global and forecasting not halted.
 6. **Access check**, once per account; every line must say PASS:
    ```sh
    run() { gcloud run jobs execute kestrel-forecast-$1 --project=$P --region=$R --wait --args="$2"; }
@@ -382,6 +399,9 @@ Jobs: `kestrel-forecast-{ingest,govern,forecast,digest}`, every 10 minutes 13:00
    gcloud logging read 'resource.type="cloud_run_job" AND jsonPayload.kestrel_event="access"' \
      --project=$P --freshness=1h --limit=200 --format='value(jsonPayload.message)'
    ```
+   Stop here until the rehearsal has passed.
+
+#### Part B: only after the rehearsal passed
 7. **Smoke test** on a session day, 20 to 60 minutes after the close, before the ledger exists:
    - `run ingest scripts.forecast_cloud,ingest` seals the day.
    - `run govern scripts.governance_job,forecast-govern` must fail, with a `not_initialised`
@@ -396,6 +416,8 @@ Jobs: `kestrel-forecast-{ingest,govern,forecast,digest}`, every 10 minutes 13:00
     Approve that post, then `forecast_digest_live = true`; plan, apply.
 
 ### Operating the forecast jobs
+- **Secrets in output**: job logs, alert emails (built from those logs) and Slack messages pass a
+  filter that prints `[REDACTED]`. If a real secret ever shows anyway, rotate it first, then fix.
 - **Stop forecasting now**: `kill_switch.py halt --scope forecasting --reason "..."` (scoring goes on)
   or `--scope global` (everything stops except recording missed days and alerting).
 - **Stop the schedules**: `forecast_schedules_live = false`; plan, apply.

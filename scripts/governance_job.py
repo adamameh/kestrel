@@ -39,6 +39,7 @@ from scripts import forecast_cloud, forecast_govern
 from kestrel_core.audit import AuditLog
 from kestrel_core.clock import SystemClock
 from kestrel_core.config import load_settings
+from kestrel_core.redaction import install_output_filter
 from kestrel_gcp.governance import GcpGovernanceCloud
 from kestrel_gcp.identity import IdentityError, assert_identity, credentials_for
 from kestrel_gcp.identity import subscriber_client as _subscriber
@@ -142,4 +143,5 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    install_output_filter()
     raise SystemExit(main())

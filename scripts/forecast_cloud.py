@@ -38,6 +38,7 @@ from kestrel_core.clock import Clock, SystemClock
 from kestrel_core.config import load_settings
 from kestrel_core.kill_switch import KillSwitches
 from kestrel_core.market_calendar import MarketCalendar
+from kestrel_core.redaction import install_output_filter, scrub, scrub_json
 from kestrel_gcp.audit_gcs import GcsObjectStore
 from kestrel_gcp.docstore import FirestoreDocStore
 from kestrel_gcp.identity import (
@@ -96,16 +97,18 @@ def load_config() -> CloudConfig:
 
 
 def _log(line: dict[str, Any]) -> None:
-    sys.stdout.write(json.dumps(line, sort_keys=True) + "\n")
+    """The only way out for a job's own lines. Scrubbed here as well as by the output
+    filter, so it holds wherever the function is called from."""
+    sys.stdout.write(json.dumps(scrub_json(line), sort_keys=True) + "\n")
 
 
 def alert(kind: str, message: str) -> None:
     """One structured line; a log-based alert policy emails the owner about it."""
-    _log({"severity": "ERROR", "kestrel_alert": kind, "message": message[:500]})
+    _log({"severity": "ERROR", "kestrel_alert": kind, "message": scrub(message)[:500]})
 
 
 def info(event: str, message: str) -> None:
-    _log({"severity": "INFO", "kestrel_event": event, "message": message[:2000]})
+    _log({"severity": "INFO", "kestrel_event": event, "message": scrub(message)[:2000]})
 
 
 # ------------------------------------------------------------------ cloud wiring (faked in tests)
@@ -285,4 +288,5 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    install_output_filter()
     raise SystemExit(main())

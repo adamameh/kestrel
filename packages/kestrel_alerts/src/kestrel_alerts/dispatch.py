@@ -25,6 +25,7 @@ from kestrel_alerts.formatting import slack_payload
 from kestrel_alerts.schema import TradeAlert
 from kestrel_alerts.slack import AlertSink, DeliveryError
 from kestrel_core.audit import AuditLog
+from kestrel_core.redaction import scrub
 
 __all__ = ["ACTOR", "AlertDispatcher", "Deliverable", "alert_deliverable"]
 
@@ -108,7 +109,7 @@ class AlertDispatcher:
     def _err(self, line: str) -> None:
         # stderr itself failing must not kill anything.
         with contextlib.suppress(Exception):
-            print(f"[kestrel-alerts] {line}", file=self._stderr or sys.stderr, flush=True)
+            print(scrub(f"[kestrel-alerts] {line}"), file=self._stderr or sys.stderr, flush=True)
 
     def _record(self, action: str, inputs: Mapping[str, Any], outcome: str) -> None:
         try:

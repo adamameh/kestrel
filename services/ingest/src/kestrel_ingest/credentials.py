@@ -15,6 +15,7 @@ from typing import Final
 from pydantic import SecretStr
 
 from kestrel_core.config import SecretRef
+from kestrel_core.redaction import register_secret
 from kestrel_ingest.alpaca_http import AlpacaCredentials
 
 __all__ = [
@@ -68,6 +69,7 @@ def _load_one(
         value = raw.decode("utf-8").strip()
     except UnicodeDecodeError:
         raise SecretLoadError(f"secret {ref.name!r} is not UTF-8") from None
+    register_secret(value)
     if not value:
         raise SecretLoadError(f"secret {ref.name!r} is empty")
     if not value.isascii() or not value.isprintable():

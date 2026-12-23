@@ -9,9 +9,16 @@ from pathlib import Path
 
 import pytest
 
+from kestrel_core.redaction import forget_secrets
 from kestrel_validation import stores
 
 LOCAL_STORES = {"backend": "local", "approved_by": "test-fixture", "approved_on": "2026-12-21"}
+
+
+@pytest.fixture(autouse=True)
+def _no_registered_secrets() -> None:
+    """A fake secret one test loads must not redact another test's output."""
+    forget_secrets()
 
 
 @pytest.fixture(autouse=True)

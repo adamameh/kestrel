@@ -8,6 +8,7 @@
   sent. httpx2 exceptions are not chained (their messages can include the URL).
 * httpx2 logs request URLs; the client only ever sees a placeholder path and the
   real (secret) path is substituted in the transport at send time.
+* Every payload is scrubbed of secrets just before it is sent (kestrel_core.redaction).
 * No redirects are followed; every request has a hard timeout.
 """
 
@@ -22,6 +23,7 @@ import httpx2
 from pydantic import SecretStr
 
 from kestrel_core.config import SecretRef
+from kestrel_core.redaction import register_secret, scrub_json
 
 __all__ = [
     "SLACK_HOST",
@@ -100,6 +102,7 @@ def load_webhook_url(
         value = raw.decode("utf-8").strip()
     except UnicodeDecodeError:
         raise WebhookConfigError(f"secret {ref.name!r} is not UTF-8") from None
+    register_secret(value)
     if not value:
         raise WebhookConfigError(f"secret {ref.name!r} is empty")
     _check_url(value)
@@ -160,8 +163,9 @@ class SlackWebhookSink:
         self._client.close()
 
     def send(self, payload: Mapping[str, Any]) -> None:
+        clean = scrub_json(dict(payload))
         try:
-            resp = self._client.post(f"https://{SLACK_HOST}{_PLACEHOLDER_PATH}", json=dict(payload))
+            resp = self._client.post(f"https://{SLACK_HOST}{_PLACEHOLDER_PATH}", json=clean)
         except Exception as exc:  # noqa: BLE001 - never chain: messages can carry the URL
             raise DeliveryError(f"slack request failed ({type(exc).__name__})") from None
         if resp.status_code != 200:
