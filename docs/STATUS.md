@@ -22,6 +22,9 @@ frozen by the owner 2026-12-22, next is `init` and the daily local rehearsal (no
 - 5A.1 macro data in parallel once terms confirmed, [DATA_SOURCES.md](DATA_SOURCES.md)
 - 5A.3 LLM analysts (after baselines run; owner approves cost); "why it moved" explainer;
   news sentiment later
+- Diagnostics phase (small, before 5B; F56): build P01-P06 as reports, none a gate
+  ([DECISIONS.md](DECISIONS.md)). P07 comes with universe Stage 1
+- 5B prerequisites: F08 tamper-proof budgets, F57 coordinator's own service account
 - 5B research memory first, then literature scout, strategy researcher, red team, research
   coordinator; backlog [HYPOTHESES.md](HYPOTHESES.md) (H-001 to H-007, none tested as a strategy)
 
@@ -33,9 +36,6 @@ Later (design only, [ARCHITECTURE.md](ARCHITECTURE.md#planned-additions-2026-12-
   with paid data; Stage 3 options (blocked: licensed data)
 - 12: public news and analysis site, after Kestrel is complete
 - Parked: business setup (DECISIONS.md)
-
-**Awaiting owner approval:** proposals P01-P07 for the harness, scorer and data rules
-([DECISIONS.md](DECISIONS.md)). None is in force.
 
 ## 5A.2: tested, not tested, risks
 - Tested offline: point-in-time inputs, lock edges, tampering, known answers, and the whole job
@@ -84,7 +84,8 @@ the two (alpha per test 0.00036, 0.00107 and 0.00214).
   state; F08 tamper-proof budgets; F41 publisher terms (5A.1); F42 licensed IV source; F43
   Cloud Run forecast job; F44 first real same-day pull; F47 ledger repair command; F53 news API terms.
 - **5B:** F09 research submits via Pub/Sub; F10 PBO replay cache; F11 forecast filters vs
-  rule 4 (owner decision); F54 research memory design.
+  rule 4 (owner decision); F54 research memory design; F56 diagnostics
+  P01-P06; F57 coordinator account.
 - **6/7:** F12 approver identity; F13 approval view; F14 alerts audit grant; F15 where the
   alert builder runs; F16 gate evidence hashes.
 - **8:** F17 session filter; F18-F20 kill switches, atomic RiskBook, gap risk and breaker;

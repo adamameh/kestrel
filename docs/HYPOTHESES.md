@@ -95,5 +95,5 @@ variant is a trial.
   costs, and failed one out-of-sample test. Judge it net, at 2x costs.
 - Variants: range of 5, 15 or 30 minutes; mechanical fade (break, then a close back inside the
   range); value-area break (low priority; needs volume by price, so it is a volume signal and
-  falls under proposal P05 in [DECISIONS.md](DECISIONS.md)).
+  falls under flag P05 in [DECISIONS.md](DECISIONS.md)).
 - Missing: opening-range high and low indicators; first-break state; stop at the range edge.

@@ -156,11 +156,11 @@ until verified (rule 13).
 - Literature claims stay "pending" until the citation and numbers are verified, then are
   promoted to trusted knowledge (idea from FounderOS's promotion-gated memory; unverified).
 
-### Research coordinator (5B, kst-orchestrator)
+### Research coordinator (5B, own service account)
 - Reads the memory and proposes the next experiments within the trial budget. Proposals only;
   the harness and the owner decide.
-- Conflict to settle first: today the orchestrator account can rewrite budget counters (F08).
-  Close F08, or give the coordinator its own account, before it runs.
+- Runs as its own service account, not kst-orchestrator (owner, 2026-12-22), with no write
+  access to budgets, gates, holdout, registry or permissions. Prerequisites for 5B: F57, F08.
 
 ### Combiner (later, once forecasters have forward records)
 - Signal-stacking of proven forecasts only. Combining weights are fitted, so they count as

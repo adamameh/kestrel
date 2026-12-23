@@ -85,7 +85,7 @@ Staging: [ARCHITECTURE.md](ARCHITECTURE.md#universe-expansion-staged). All pendi
 
 ## Feed mismatch
 Live data is IEX only; history is SIP. IEX volume is a small part of the total, so a
-volume-based signal tested on SIP is not comparable live. Proposed rule: P05 in
+volume-based signal tested on SIP is not comparable live. Approved flag, not built: P05 in
 [DECISIONS.md](DECISIONS.md).
 
 ## Spec use

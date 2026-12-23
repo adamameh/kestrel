@@ -92,6 +92,8 @@ relevant section before designing or changing that part.
    - Starts with an amount I'm fully prepared to lose, and the kill switch is tested
      BEFORE funding.
    - Every live order is logged and mirrored to an alert channel I can see.
+12. Public site for daily market news and analysis (after Kestrel is complete; design only,
+   docs/ARCHITECTURE.md). Every post goes through the approval queue.
 
 ## Working style
 - Read [docs/STATUS.md](docs/STATUS.md) first. Read other docs only when needed

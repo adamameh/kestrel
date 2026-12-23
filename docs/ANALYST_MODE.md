@@ -74,8 +74,8 @@ scoring are deterministic code. Agents propose; governance tests and decides.
 - No forecaster joins once forecasting has started, unless a new owner-approved alpha plan
   lists its exact version (owner).
 - Forward-only. LLM forecasts are never backtested (the model may remember the outcome).
-- Proposed, not built (P06, P07 in [DECISIONS.md](DECISIONS.md)): band hit rate on days when
-  price touched the band, next to the overall rate; cross-sectional IC and rank-IC for
+- Approved as diagnostics, not built (P06 before 5B, P07 with universe Stage 1;
+  [DECISIONS.md](DECISIONS.md)): band hit rate on days when price touched the band, next to the overall rate; cross-sectional IC and rank-IC for
   multi-symbol return forecasts.
 
 ### What the forward test can detect

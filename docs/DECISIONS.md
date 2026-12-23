@@ -213,19 +213,23 @@ describes the `local` backend used by tests. Earlier "Phase 5" means 5A/5B.
 - 2026-12-22 Roadmap (owner, docs only): external ideas placed in their phases, all unverified: H-005 to H-007 and the H-001 band-edge variant (HYPOTHESES.md); research memory, coordinator, combiner, dashboard views, Phase 8 sizing and Phase 12 public site (ARCHITECTURE.md); 5A.3 explainer and news sentiment (ANALYST_MODE.md). No gate, harness or config changed.
 - 2026-12-22 Roadmap (owner): the universe target is the whole US market in three stages, replacing ~25-27 symbols. The 30-symbol cap is streaming only. Stage 1 is blocked on a point-in-time universe with delisted symbols (F52).
 - 2026-12-22 PARKED until Kestrel is complete (owner), business setup: public brand candidate "Kesrit" (kesrit.com available as of 2026-12-22; alternative Tavrin / tavrin.org); "Kestrel" stays the internal codename because the name is crowded in AI trading and market signals. Before buying: trademark check (CIPO, USPTO) and social handles. Email: Microsoft 365 via GoDaddy ($11.88 first year, renews $107.88) or free forwarding; apply to Google for Startups before any paid Google Workspace. Startup credits (Google Start tier, Claude for Startups): apply when 5A.3 / Phase 12 begin, with true information only. Agents never buy or sign up (rule 11). Prices and availability are the owner's notes, not re-checked.
+- 2026-12-22 (owner): P01, P03, P04, P05 and P06 approved as reports/diagnostics; P02 approved as a diagnostic only, with any gate decision later, after seeing it on real candidates; P07 approved but built with universe Stage 1, not now. None is a gate. Implementation is a later small phase, before 5B (F56).
+- 2026-12-22 (owner): the research coordinator gets its own service account, with no write access to budgets, gates, holdout, registry or permissions. Prerequisite for 5B, alongside F08 (F57). Terraform later: plan shown to the owner, who applies.
+- 2026-12-22 (owner): Phase 12 (public site) added to the CLAUDE.md phase list; hard rules and Phase 11 conditions unchanged.
 
-## Proposals awaiting owner approval (rule 12)
+## Approved diagnostics P01-P07 (owner, 2026-12-22)
 
-Recorded 2026-12-22. **Nothing here is in force**: gates.json, the harness, the scorer and all
-config are unchanged. Source: external ideas, unverified.
+**Approved, not built; none is a gate.** gates.json, the harness, the scorer and all config are
+still unchanged. Making any of them a gate needs a new owner decision (rule 12). Source:
+external ideas, unverified.
 
 - P01 [harness report] Profit attribution by time of day: first hour, midday, afternoon, close. Diagnostic only. Bucket edges must follow the session calendar (early closes).
-- P02 [harness report, later a GATE] Remove-best-N-days fragility check: result without the top 10 days and without the top 1% of days. Diagnostic now; a gate later only with an owner-set threshold, fixed before seeing the candidates it will judge.
+- P02 [harness report, diagnostic only] Remove-best-N-days fragility check: result without the top 10 days and without the top 1% of days. The owner decides on a gate later, after seeing it on real candidates; candidates used to choose a threshold are then not independent evidence for it.
 - P03 [harness report] Always show expectancy per trade and win/loss ratio next to win rate.
-- P04 [backtester] Reference baselines: buy-and-hold and 50/200 MA crossover. Both hold overnight and the crossover needs daily bars, while the backtester is intraday only, so they need a separate reference calculation. References, not candidates.
-- P05 [data rule] Flag every volume-based signal "not live-comparable" while live data is IEX only and history is SIP. This would also cover the existing `vwap_dist` indicator, which weights by volume. Open: flag only, or block from paper?
+- P04 [backtester] Reference baselines: buy-and-hold and 50/200 MA crossover. Both hold overnight and the crossover needs daily bars, while the backtester is intraday only, so they are computed separately on daily bars (owner). References, not candidates.
+- P05 [data rule] Flag every volume-based signal "not live-comparable" while live data is IEX only and history is SIP. Includes the existing `vwap_dist` indicator, which weights by volume (owner). A flag, not a block.
 - P06 [5A.2 scorer] Report the band hit rate on days when price touched the band, not only the overall inside-band rate (`inside_1`, `inside_165`). Needs the day's high and low. A touch is known only after the fact, so this is a diagnostic, not a forecast target.
-- P07 [scorer, universe Stage 1] Cross-sectional IC and rank-IC for multi-symbol return forecasts. Needs a return forecast target, and errors that allow for correlation between symbols.
+- P07 [scorer, built with universe Stage 1, not before] Cross-sectional IC and rank-IC for multi-symbol return forecasts. Needs a return forecast target, and errors that allow for correlation between symbols.
 
 ## Open follow-ups
 
@@ -256,7 +260,9 @@ config are unchanged. Source: external ideas, unverified.
 - F09 [Phase 5B] The research CLI and run_trial still use governance_registry(); with the gcs config they refuse. Wire them to publish submissions as the research SA (no local backtests).
 - F10 [Phase 5 follow-up, owner 2026-12-21] PBO replay cost and blast radius: cache variant replays keyed by spec hash + data hash + code (git) hash so each evaluation does not re-run the whole family; a spec that cannot be replayed becomes a recorded failure in the replay matrix (counted against the candidate, never silently dropped), not a CANNOT_EVALUATE that blocks the whole family.
 - F11 [Phase 5B, owner decision] Forecast filters in strategy specs conflict with hard rule 4 and the Phase 4 gate requirement (docs/ANALYST_MODE.md, Open questions). Until decided, forecast-filtered strategies stay ALERT_ONLY (owner 2026-12-22; leaning: keep rule 4 strict). Decide before 5B. Any strategy that uses a forecast also carries that forecast's trial count (owner 2026-12-22).
-- F54 [Phase 5B] Design the research memory first (governance-owned, append-only): how it relates to the trial registry and forecast ledger (one trial count, not two) and how a renamed idea is recognised. The coordinator must not run as an account that can rewrite budgets (F08).
+- F54 [Phase 5B] Design the research memory first (governance-owned, append-only): how it relates to the trial registry and forecast ledger (one trial count, not two) and how a renamed idea is recognised. The coordinator's account is F57.
+- F56 [before 5B] Diagnostics phase: build P01-P06 as reports, with tests; no gate changes. P07 waits for universe Stage 1.
+- F57 [5B prerequisite, with F08] Coordinator service account: no write access to budgets, gates, holdout, registry or permissions; not kst-orchestrator. It submits proposals only. Terraform plan to the owner, who applies; add it to the wall test.
 
 ### Phase 6/7 (Command Center, ops)
 
