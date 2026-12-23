@@ -1,9 +1,9 @@
 """Forecast job, LOCAL REHEARSAL (Phase 5A.2). The ledger it writes does not count.
 
     uv run python -m kestrel_validation.ladder        # 1. model ladder (pre-holdout data)
-    uv run python scripts/forecast_job.py freeze      # 2. fit once; review the files in git
-    uv run python scripts/forecast_job.py init        # 3. register them in the rehearsal ledger
-    uv run python scripts/forecast_job.py run         # 4. daily, 20-60 minutes after the close
+    uv run python -m scripts.forecast_job freeze      # 2. fit once; review the files in git
+    uv run python -m scripts.forecast_job init        # 3. register them in the rehearsal ledger
+    uv run python -m scripts.forecast_job run         # 4. daily, 20-60 minutes after the close
 
 ``run`` downloads the forward lane (Alpaca market data, read only), resolves, issues,
 and PRINTS the Slack digest; it posts nothing. ``--no-download`` uses stored data.
@@ -19,11 +19,12 @@ import json
 import sys
 from collections.abc import Sequence
 from concurrent.futures import ProcessPoolExecutor
-from datetime import datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
-from kestrel_alerts.forecast_digest import ForecastRow, render_forecast_digest
+from scripts.forecast_render import digest_lines
+
 from kestrel_core.clock import SystemClock
 from kestrel_core.config import load_settings
 from kestrel_core.market_calendar import MarketCalendar
@@ -34,7 +35,7 @@ from kestrel_ingest.downloader import run_download
 from kestrel_lake.forward import FORWARD_ROOT, load_forward_policy
 from kestrel_models import DailySeries
 from kestrel_validation.chain_store import CheckpointAnchor
-from kestrel_validation.forecast_daily import DailyReport, data_ready_at, run_daily
+from kestrel_validation.forecast_daily import data_ready_at, run_daily
 from kestrel_validation.forecast_data import ForwardInputs
 from kestrel_validation.forecast_freeze import (
     freeze_all,
@@ -51,7 +52,6 @@ from kestrel_validation.forecast_ledger import (
     load_alpha_plan,
     load_exclusions,
 )
-from kestrel_validation.forecast_scorer import score
 from kestrel_validation.ladder import OUT_DIR, SYMBOLS, load_daily
 from kestrel_validation.ladder_calibration import load_cutoffs
 from kestrel_validation.local_audit import JsonlAuditLog
@@ -131,32 +131,6 @@ def cmd_init() -> int:
     return rc
 
 
-def _digest(ledger: ForecastLedger, rep: DailyReport, now: datetime) -> list[str]:
-    said: dict[tuple[str, str], list[str]] = {}
-    for run in ledger.checkpoint_runs():
-        for c in run.tests:
-            word = "yes" if c.beats_baseline else "no"
-            said.setdefault((c.version, c.target), []).append(
-                f"{word} at day {run.days} (p={c.p:.4f})")  # fmt: skip
-    verdict = {k: ", ".join(v) for k, v in said.items()}
-    rows = [ForecastRow(
-        s.forecaster_id, s.target, s.days, s.unresolved,
-        rep.missed.get(s.forecaster_id, 0) + s.excluded,
-        s.brier, s.log_loss, s.hit_rate, s.base_rate, s.qlike, s.mse,
-        verdict.get((s.version, s.target)),
-    ) for s in score(ledger)]  # fmt: skip
-    notes = [f"{k} is warming up ({v})" for k, v in rep.waiting.items()]
-    notes += [f"{k} was refused: {v}" for k, v in rep.refused.items()]
-    notes += [f"{d} is unresolved: {v}" for d, v in rep.unresolved.items()]
-    for x in ledger.exclusions():
-        notes.append(f"{x.symbol} {x.session} is excluded, its forecasts count as missing: "
-                     f"{x.fault} (approved by {x.approved_by} {x.approved_on})")  # fmt: skip
-    if rep.problem:
-        notes.append(rep.problem)
-    day = rep.session or MarketCalendar.exchange_date(now)
-    return render_forecast_digest(day, rows, notes, now, counted=False)
-
-
 def _client(project: str) -> ReadOnlyAlpacaClient:
     return ReadOnlyAlpacaClient(load_data_credentials(project), max_requests=MAX_REQUESTS)
 
@@ -183,7 +157,7 @@ def cmd_run(*, download: bool) -> int:
         )  # fmt: skip
         _out(f"issued {rep.issued or 'nothing'}; resolved {[str(d) for d in rep.resolved]}")
         _out("--- Slack digest (dry run, not sent) ---")
-        for line in _digest(ledger, rep, CLOCK.now()):
+        for line in digest_lines(ledger, rep, CLOCK.now(), counted=False):
             _out(line)
     return 1 if rep.problem or rep.refused else 0
 

@@ -3,6 +3,8 @@
     export KESTREL_MODE=paper
     uv run python scripts/governance_job.py drain [--max 200]
     uv run python scripts/governance_job.py evaluate --seq N --hash H
+    python -m scripts.governance_job forecast-govern    # Cloud Run; also forecast-init,
+                                                        # forecast-verify, forecast-repair
 
 Before anything else it checks, with Google's tokeninfo, that its credentials act
 as the governance service account in config/governance/stores.json (impersonated
@@ -16,6 +18,10 @@ drain     decide queued research submissions (kestrel_validation.submissions):
 evaluate  run the promotion gates on one recorded candidate trial and append its
           GateRecord (promotion.evaluate_candidate). Exit 0 whatever the verdict;
           the verdict is printed and recorded.
+forecast-*  the official forecast ledger (scripts/forecast_govern.py, Phase 5A.2b).
+          Cloud Run only: never impersonates, whatever stores.json says. This file
+          opens the ledger bucket and audit log for it; it gets no other store, and
+          the trial, gate and holdout wiring is not installed.
 """
 
 from __future__ import annotations
@@ -23,7 +29,14 @@ from __future__ import annotations
 import argparse
 import sys
 from collections.abc import Sequence
+from pathlib import Path
 
+if not __package__:  # run as a file: make the repo root importable, as -m does
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from scripts import forecast_cloud, forecast_govern
+
+from kestrel_core.audit import AuditLog
 from kestrel_core.clock import SystemClock
 from kestrel_core.config import load_settings
 from kestrel_gcp.governance import GcpGovernanceCloud
@@ -31,6 +44,7 @@ from kestrel_gcp.identity import IdentityError, assert_identity, credentials_for
 from kestrel_gcp.identity import subscriber_client as _subscriber
 from kestrel_gcp.submissions_pubsub import drain
 from kestrel_validation import stores
+from kestrel_validation.chain_store import Objects
 from kestrel_validation.gates import EvaluationBody
 from kestrel_validation.promotion import evaluate_candidate
 from kestrel_validation.submissions import Outcome, drain_one
@@ -85,6 +99,21 @@ def _evaluate(seq: int, entry_hash: str) -> int:
     return 0
 
 
+def _forecast_stores(cfg: stores.StoreConfig) -> tuple[Objects, AuditLog]:
+    """All the forecast commands get: the governance-ledger bucket and the audit log."""
+    cloud = GcpGovernanceCloud()
+    return cloud.objects(cfg, cfg.bucket("ledger"), "governance"), cloud.audit_log(cfg)
+
+
+def _forecast(args: argparse.Namespace, cfg: stores.StoreConfig) -> int:
+    cfg = cfg.model_copy(update={"impersonate": False})
+    why = _as_governance(cfg)
+    if why is not None:
+        forecast_cloud.alert("job_failed", f"{args.cmd}: not running as governance: {why}")
+        return 2
+    return forecast_govern.run(args, lambda: _forecast_stores(cfg))
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Governance job (runs only as kst-governance).")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -93,12 +122,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     e = sub.add_parser("evaluate")
     e.add_argument("--seq", type=int, required=True)
     e.add_argument("--hash", required=True)
+    forecast_govern.add_commands(sub)
     args = ap.parse_args(argv)
     load_settings()  # mode assertion (paper) before anything else
     cfg = stores.load_store_config()
     if cfg.backend != "gcs" or not (cfg.project and cfg.submissions_subscription):
         sys.stdout.write("config/governance/stores.json must be the gcs backend\n")
         return 2
+    if args.cmd in forecast_govern.COMMANDS:
+        return _forecast(args, cfg)
     why = _as_governance(cfg)
     if why is not None:
         sys.stdout.write(f"REFUSED: not running as the governance service account: {why}\n")

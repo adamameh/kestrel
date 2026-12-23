@@ -1,0 +1,247 @@
+"""Official forecast jobs on Cloud Run (Phase 5A.2b). One command per job and account.
+
+    python -m scripts.forecast_cloud ingest      # kst-svc-ingest: snapshot after the close
+    python -m scripts.forecast_cloud forecast    # kst-forecaster: publish forecasts
+    python -m scripts.forecast_cloud digest      # kst-svc-alerts: post the scoreboard to Slack
+
+The fourth job, governance, is not here: ``scripts/governance_job.py`` is the only
+governance entry point (``forecast-govern``). Nothing here can open the ledger.
+
+``forecast --no-publish`` prints instead of publishing. ``digest --dry-run-post`` posts
+one message labelled DRY RUN for the owner to approve.
+
+Every command first checks that it runs as its own service account, with ambient
+credentials only: this file never impersonates anyone. No orders, no LLM. A line with
+``kestrel_alert`` in the log emails the owner; exit 1 marks the execution as failed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import tempfile
+from collections.abc import Callable, Sequence
+from datetime import timedelta
+from pathlib import Path
+from typing import Any, Final
+
+from google.cloud import storage  # type: ignore[attr-defined]  # no py.typed
+from pydantic import BaseModel, ConfigDict
+
+from kestrel_alerts.slack import AlertSink, SlackWebhookSink, load_webhook_url
+from kestrel_core.audit import InMemoryAuditLog
+from kestrel_core.clock import Clock, SystemClock
+from kestrel_core.config import load_settings
+from kestrel_core.kill_switch import KillSwitches
+from kestrel_core.market_calendar import MarketCalendar
+from kestrel_gcp.audit_gcs import GcsObjectStore
+from kestrel_gcp.docstore import FirestoreDocStore
+from kestrel_gcp.identity import (
+    assert_identity,
+    credentials_for,
+    publisher_client,
+)
+from kestrel_gcp.stores import FirestoreKillSwitchStore
+from kestrel_gcp.submissions_pubsub import publish_bytes
+from kestrel_ingest.alpaca_calendar import AlpacaCalendarSource, fetch_sessions
+from kestrel_ingest.alpaca_calendar import snapshot_from_sessions as calendar_snapshot
+from kestrel_ingest.alpaca_http import ReadOnlyAlpacaClient
+from kestrel_ingest.credentials import load_data_credentials
+from kestrel_ingest.downloader import run_download
+from kestrel_lake.forward import FORWARD_ROOT, load_forward_policy
+from kestrel_lake.snapshot import (
+    SnapshotObjects,
+    fetch_snapshot,
+    latest_manifest,
+    publish_snapshot,
+    read_manifest,
+)
+from kestrel_validation.forecast_cloud import (
+    forecast_pass,
+    scoreboard_name,
+)
+from kestrel_validation.forecast_daily import data_ready_at
+from kestrel_validation.forecast_data import ForwardInputs
+from kestrel_validation.forecast_freeze import load_forecasters
+from kestrel_validation.forecast_ledger import load_alpha_plan
+from kestrel_validation.ladder import SYMBOLS
+from kestrel_validation.submissions import Outcome
+
+REPO: Final = Path(__file__).resolve().parents[1]
+CONFIG: Path = REPO / "config"
+MAX_REQUESTS: Final = 200  # a full year of one-minute bars is about 45 requests
+CALENDAR_AHEAD: Final = timedelta(days=30)
+CLOCK: Clock = SystemClock()
+
+
+class CloudConfig(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    project: str
+    forward_bucket: str
+    forecast_topic: str
+    forecast_subscription: str
+    ingest_sa: str
+    forecaster_sa: str
+    alerts_sa: str
+
+
+def load_config() -> CloudConfig:
+    return CloudConfig.model_validate_json((CONFIG / "forecast_cloud.json").read_text())
+
+
+def _log(line: dict[str, Any]) -> None:
+    sys.stdout.write(json.dumps(line, sort_keys=True) + "\n")
+
+
+def alert(kind: str, message: str) -> None:
+    """One structured line; a log-based alert policy emails the owner about it."""
+    _log({"severity": "ERROR", "kestrel_alert": kind, "message": message[:500]})
+
+
+def info(event: str, message: str) -> None:
+    _log({"severity": "INFO", "kestrel_event": event, "message": message[:2000]})
+
+
+# ------------------------------------------------------------------ cloud wiring (faked in tests)
+def _assert_runs_as(email: str) -> None:
+    assert_identity(credentials_for(None), email)
+
+
+def forward_objects(cfg: CloudConfig) -> SnapshotObjects:
+    client = storage.Client(project=cfg.project, credentials=credentials_for(None))
+    return GcsObjectStore(client.bucket(cfg.forward_bucket))
+
+
+def switches(cfg: CloudConfig) -> KillSwitches:
+    docs = FirestoreDocStore.connect(cfg.project, load_settings().firestore_control_db)
+    # Read-only use: is_halted writes no audit entry, and no job can set a switch.
+    return KillSwitches(FirestoreKillSwitchStore(docs), InMemoryAuditLog(CLOCK))
+
+
+def _client(project: str) -> ReadOnlyAlpacaClient:
+    return ReadOnlyAlpacaClient(load_data_credentials(project), max_requests=MAX_REQUESTS)
+
+
+def _publish(cfg: CloudConfig) -> Callable[[bytes], tuple[Outcome, str]]:
+    pub = publisher_client(None)
+    path = pub.topic_path(cfg.project, cfg.forecast_topic)
+
+    def send(raw: bytes) -> tuple[Outcome, str]:
+        return Outcome.RECORDED, publish_bytes(pub, path, raw)  # accepted by the queue only
+
+    return send
+
+
+def _slack(cfg: CloudConfig) -> AlertSink:
+    return SlackWebhookSink(load_webhook_url(cfg.project))
+
+
+# ------------------------------------------------------------------ jobs
+def cmd_ingest(cfg: CloudConfig) -> int:
+    _assert_runs_as(cfg.ingest_sa)
+    if switches(cfg).is_halted():
+        info("ingest", "global halt: nothing pulled")
+        return 0
+    objects, first = forward_objects(cfg), load_forward_policy().forward_start
+    now = CLOCK.now()
+    today = MarketCalendar.exchange_date(now)
+    if today < first or read_manifest(objects, today) is not None:
+        return 0
+    with _client(cfg.project) as client:
+        s = MarketCalendar(AlpacaCalendarSource(client)).session_on(today)
+        if s is None or now < data_ready_at(s):
+            return 0
+        # Start from the last snapshot, so earlier rows are kept and merged, never lost.
+        before = latest_manifest(objects, today, search_days=45)
+        if before is not None:
+            fetch_snapshot(objects, before, FORWARD_ROOT)
+        run_download(client, FORWARD_ROOT, symbols=list(SYMBOLS), start=first, end=today,
+                     feed="sip", now=CLOCK.now)  # fmt: skip
+        ahead = today + CALENDAR_AHEAD
+        cal = calendar_snapshot(first, ahead, fetch_sessions(client, first, ahead))
+    data = ForwardInputs(FORWARD_ROOT)
+    faults = {x: f for x in SYMBOLS if (f := data.fault(x, today)) is not None}
+    lock = s.close_utc + timedelta(minutes=load_alpha_plan().lock_minutes)
+    if faults and CLOCK.now() <= lock:
+        alert("bad_data", f"{today} not sealed, will retry until the lock: {faults}")
+        return 1
+    m = publish_snapshot(objects, FORWARD_ROOT, today, cal, CLOCK.now())
+    info("ingest", f"snapshot {m.session} {m.attempt}: {len(m.files)} files")
+    return 0
+
+
+def cmd_forecast(cfg: CloudConfig, *, publish: bool) -> int:
+    _assert_runs_as(cfg.forecaster_sa)
+
+    def show(raw: bytes) -> tuple[Outcome, str]:
+        info("not_published", raw.decode())
+        return Outcome.RECORDED, "not published"
+
+    with tempfile.TemporaryDirectory() as tmp:
+        rep = forecast_pass(
+            objects=forward_objects(cfg), frozen=load_forecasters(CONFIG),
+            switches=switches(cfg), send=_publish(cfg) if publish else show, clock=CLOCK.now,
+            lock_minutes=load_alpha_plan().lock_minutes, workdir=Path(tmp),
+        )  # fmt: skip
+    if rep.session is not None:
+        info("forecast", f"{rep.session}: sent {rep.issued}; waiting {rep.waiting}")
+    bad = {**rep.refused, **({"all": rep.problem} if rep.problem else {})}
+    if bad:
+        alert("forecast_failed", f"{rep.session}: {bad}")
+    return 1 if bad else 0
+
+
+def cmd_digest(cfg: CloudConfig, *, dry_run_post: bool) -> int:
+    _assert_runs_as(cfg.alerts_sa)
+    objects = forward_objects(cfg)
+    today = MarketCalendar.exchange_date(CLOCK.now())
+    sent = f"digest_sent/{today.isoformat()}.json"
+    if dry_run_post:
+        m = latest_manifest(objects, today)
+        day = today if m is None else m.session
+    else:
+        day = today
+    raw = objects.read(scoreboard_name(day))
+    if raw is None:
+        if dry_run_post:
+            info("digest", f"no scoreboard for {day} yet: nothing posted")
+        return 2 if dry_run_post else 0
+    text = str(json.loads(raw)["text"])
+    if dry_run_post:
+        text = f"*[DRY RUN] approval copy, the daily digest is not live*\n{text}"
+    elif not objects.create(sent, json.dumps({"at": CLOCK.now().isoformat()}).encode()):
+        return 0  # at most once: marked before sending
+    _slack(cfg).send({"text": text})
+    info("digest", f"posted {day}{' (dry run)' if dry_run_post else ''}")
+    return 0
+
+
+def _parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(description="Official forecast jobs (Cloud Run only).")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("ingest")
+    sub.add_parser("forecast").add_argument("--no-publish", action="store_true")
+    sub.add_parser("digest").add_argument("--dry-run-post", action="store_true")
+    return ap
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = _parser().parse_args(argv)
+    load_settings()  # paper mode assertion before anything else
+    cfg = load_config()
+    jobs: dict[str, Callable[[], int]] = {
+        "ingest": lambda: cmd_ingest(cfg),
+        "forecast": lambda: cmd_forecast(cfg, publish=not args.no_publish),
+        "digest": lambda: cmd_digest(cfg, dry_run_post=args.dry_run_post),
+    }
+    try:
+        return jobs[args.cmd]()
+    except Exception as exc:  # noqa: BLE001 - fail closed, and tell the owner
+        # Credential and webhook errors name the secret, never its value.
+        alert("job_failed", f"{args.cmd}: {type(exc).__name__}: {exc}")
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

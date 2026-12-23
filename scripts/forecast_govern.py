@@ -1,0 +1,161 @@
+"""Governance's side of the official forecast ledger (Phase 5A.2b). Not an entry point:
+``scripts/governance_job.py`` is the one governance entry point. It checks the identity,
+opens the ledger stores and hands them to ``run``; nothing here can open them.
+
+    python -m scripts.governance_job forecast-govern    # settle, drain, record, score
+
+Owner only, as one-off executions of the same Cloud Run job (RUNBOOK):
+
+    ... forecast-init                       register ladder runs and forecasters, once
+    ... forecast-verify                     state of the ledger and its checkpoint
+    ... forecast-repair --seq N --hash H    add the one missing checkpoint (F47)
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import tempfile
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any, Final
+
+from scripts import forecast_cloud as fc
+from scripts.forecast_render import digest_lines
+
+from kestrel_core.audit import AuditLog
+from kestrel_core.market_calendar import MarketCalendar
+from kestrel_gcp.identity import subscriber_client
+from kestrel_gcp.submissions_pubsub import drain
+from kestrel_lake.forward import load_forward_policy
+from kestrel_validation.chain_store import AppendOnlyAnchor, Objects
+from kestrel_validation.forecast_cloud import Governance, govern_pass
+from kestrel_validation.forecast_freeze import load_cuts, load_forecasters
+from kestrel_validation.forecast_intake import VersionMessage, decide_forecast
+from kestrel_validation.forecast_ledger import (
+    Fault,
+    ForecastLedger,
+    ForecastRefused,
+    Inputs,
+    forecast_store,
+    load_alpha_plan,
+    load_exclusions,
+)
+from kestrel_validation.forecast_repair import inspect_ledger, repair_checkpoint
+from kestrel_validation.submissions import Outcome
+
+HEADS: Final = "heads/forecasts/"  # create-only, in the governance-ledger bucket
+COMMANDS: Final = ("forecast-govern", "forecast-init", "forecast-verify", "forecast-repair")
+
+Stores = tuple[Objects, AuditLog]
+
+
+def add_commands(sub: Any) -> None:
+    for name in COMMANDS[:-1]:
+        sub.add_parser(name)
+    r = sub.add_parser(COMMANDS[-1])
+    r.add_argument("--seq", type=int, required=True)
+    r.add_argument("--hash", required=True)
+
+
+def run(args: argparse.Namespace, open_stores: Callable[[], Stores]) -> int:
+    """One command on the stores governance_job opens. Any error alerts and exits 1."""
+    try:
+        opened = open_stores()
+        if args.cmd == "forecast-govern":
+            return _govern(fc.load_config(), opened)
+        if args.cmd == "forecast-init":
+            return _init(opened)
+        if args.cmd == "forecast-verify":
+            return _verify(opened)
+        return _repair(opened, args.seq, args.hash)
+    except Exception as exc:  # noqa: BLE001 - fail closed, and tell the owner
+        fc.alert("job_failed", f"{args.cmd}: {type(exc).__name__}: {exc}")
+        return 1
+
+
+def _drain(cfg: fc.CloudConfig, decide: Callable[[bytes], tuple[Outcome, str]]) -> str | None:
+    sub = subscriber_client(None)
+    path = sub.subscription_path(cfg.project, cfg.forecast_subscription)
+    return drain(sub, path, decide).stopped
+
+
+def _ledger(
+    opened: Stores, calendar: MarketCalendar, inputs: Inputs, fault: Fault
+) -> ForecastLedger:
+    objects, audit = opened
+    return ForecastLedger(
+        forecast_store(objects), anchor=AppendOnlyAnchor(objects, HEADS), clock=fc.CLOCK,
+        audit=audit, calendar=calendar, inputs=inputs, fault=fault, plan=load_alpha_plan(),
+        vol_cut=load_cuts(fc.CONFIG),
+        approved={f.version for f in load_forecasters(fc.CONFIG)}.__contains__,
+    )  # fmt: skip
+
+
+def _govern(cfg: fc.CloudConfig, opened: Stores) -> int:
+    with tempfile.TemporaryDirectory() as tmp:
+        rc = govern_pass(Governance(
+            objects=fc.forward_objects(cfg),
+            ledger=lambda cal, inputs, fault: _ledger(opened, cal, inputs, fault),
+            switches=fc.switches(cfg),
+            drain=lambda decide: _drain(cfg, decide), clock=fc.CLOCK.now,
+            first=load_forward_policy().forward_start,
+            lock_minutes=load_alpha_plan().lock_minutes, exclusions=load_exclusions(),
+            render=lambda led, rep, now: "\n".join(digest_lines(led, rep, now, counted=True)),
+            alert=fc.alert, workdir=Path(tmp),
+        ))  # fmt: skip
+    fc.info("govern_ran", "pass complete" if rc == 0 else "pass needs attention")
+    return rc
+
+
+class _NoCalendar:
+    def fetch(self, start: Any, end: Any) -> Any:  # noqa: ARG002 - protocol signature
+        raise RuntimeError("this command needs no calendar")
+
+
+def _none(*_a: Any) -> Any:
+    raise RuntimeError("this command reads no market data")
+
+
+def _init(opened: Stores) -> int:
+    ledger = _ledger(opened, MarketCalendar(_NoCalendar()), _none, _none)
+    if ledger.entries():
+        fc.info("init", "REFUSED: the official ledger already has entries")
+        return 2
+    reports = fc.CONFIG / "governance" / "ladder_reports"
+    files = [p for kind in ("variance", "prob_up")
+             for p in sorted(reports.glob(f"ladder-{kind}-*.json"))]  # fmt: skip
+    for p in files:
+        ledger.record_ladder(actor="owner-init", report=json.loads(p.read_text()))
+    rc = 0
+    for f in load_forecasters(fc.CONFIG):
+        msg = VersionMessage(actor="owner-init", body=f).model_dump_json().encode()
+        outcome, why = decide_forecast(msg, ledger)
+        fc.info("init", f"{f.forecaster_id}: {outcome.value} {why}")
+        if outcome is not Outcome.RECORDED:
+            rc = 2
+    fc.info("init", f"{len(files)} ladder runs, {len(ledger.versions())} forecasters, "
+                    f"{ledger.trial_count()} trials")  # fmt: skip
+    return rc
+
+
+def _verify(opened: Stores) -> int:
+    objects, _ = opened
+    s = inspect_ledger(forecast_store(objects), AppendOnlyAnchor(objects, HEADS))
+    fc.info("verify", f"{s.status}: entries={s.entries} head={s.head} "
+                      f"checkpoint={s.checkpoint}; {s.detail}")  # fmt: skip
+    return 0 if s.status == "ok" else 1
+
+
+def _repair(opened: Stores, seq: int, entry_hash: str) -> int:
+    objects, audit = opened
+    try:
+        s = repair_checkpoint(
+            forecast_store(objects), AppendOnlyAnchor(objects, HEADS), seq=seq,
+            entry_hash=entry_hash, actor="owner-repair", audit=audit, clock=fc.CLOCK,
+        )  # fmt: skip
+    except ForecastRefused as exc:
+        fc.info("repair", f"REFUSED: {exc}")
+        return 2
+    fc.info("repair", f"{s.status}: {s.detail}")
+    return 0 if s.status == "ok" else 1

@@ -1,0 +1,9 @@
+{
+  "project": "kestrel-agent-518402",
+  "forward_bucket": "kestrel-agent-518402-kestrel-forward",
+  "forecast_topic": "kestrel-forecasts",
+  "forecast_subscription": "kestrel-forecasts-governance",
+  "ingest_sa": "kst-svc-ingest@kestrel-agent-518402.iam.gserviceaccount.com",
+  "forecaster_sa": "kst-forecaster@kestrel-agent-518402.iam.gserviceaccount.com",
+  "alerts_sa": "kst-svc-alerts@kestrel-agent-518402.iam.gserviceaccount.com"
+}

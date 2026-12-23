@@ -3,6 +3,7 @@ with an in-memory object store standing in for the governance bucket)."""
 
 from __future__ import annotations
 
+import ast
 import json
 import threading
 from collections.abc import Iterator, Sequence
@@ -255,6 +256,24 @@ def test_only_the_governance_job_installs_the_real_cloud() -> None:
         "packages/kestrel_validation/src/kestrel_validation/stores.py",
         "scripts/governance_job.py",
     ]
+
+
+def test_the_forecast_scripts_cannot_open_the_governance_stores() -> None:
+    """governance_job.py stays the single entry point (owner, 2026-12-23): it checks the
+    identity, opens the stores and hands them over. The other scripts have no way to."""
+    for name in ("forecast_cloud", "forecast_govern", "forecast_render"):
+        tree = ast.parse((REPO / f"scripts/{name}.py").read_text())
+        used = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
+        used |= {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
+        used |= {a.name for n in ast.walk(tree) if isinstance(n, ast.Import | ast.ImportFrom)
+                 for a in n.names}  # fmt: skip
+        assert not {"GcpGovernanceCloud", "install_cloud", "gcs_objects", "stores",
+                    "download_tree", "governance_job"} & used, name  # fmt: skip
+    src = (REPO / "scripts/forecast_govern.py").read_text()
+    assert "__main__" not in src  # not runnable on its own
+    cloud = (REPO / "scripts/forecast_cloud.py").read_text()
+    for ledger in ("ForecastLedger", "forecast_store", "AppendOnlyAnchor", "forecast_govern"):
+        assert ledger not in cloud, ledger
 
 
 def test_holdout_reads_on_gcs_use_only_the_promotion_identity() -> None:

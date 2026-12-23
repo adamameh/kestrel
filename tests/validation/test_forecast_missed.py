@@ -53,6 +53,17 @@ def test_a_missed_session_is_recorded_once_with_the_versions_that_owed_it(w: Wor
     assert w.ledger.missed() == [m]
 
 
+def test_nothing_is_owed_from_the_first_forward_session(w: World) -> None:
+    """It only supplies a previous close, so no forecaster has a return to work from. The
+    boundary is exact: the very next session is owed."""
+    w.at(DAYS[0], 61)
+    assert _record(w) == []
+    w.at(DAYS[1], 61)
+    assert [m.data_session for m in _record(w)] == [DAYS[1]]  # and DAYS[0] is not added
+    assert missed_sessions(w.ledger, w.cal, DAYS[0], w.clock.now()) == {
+        "coin_flip": 1, "base_rate": 1, "rolling_std": 0}  # fmt: skip
+
+
 def test_an_outage_is_recorded_for_every_session_and_never_backfilled(w: World) -> None:
     w.at(DAYS[3], 90)
     reasons: dict[date, MissedReason] = {DAYS[1]: "halted", DAYS[2]: "no_data", DAYS[3]: "late"}

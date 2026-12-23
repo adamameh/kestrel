@@ -80,7 +80,11 @@ def test_only_ingest_and_the_forecast_job_reach_the_forward_lane() -> None:
             "load_forward_actions", "load_forward_bars", "read_forward_sessions")},
         "forecast_job.py": {f"{lane}.FORWARD_ROOT", f"{lane}.load_forward_policy",
                             f"{data}.ForwardInputs"},
+        "forecast_cloud.py": {f"{lane}.FORWARD_ROOT", f"{lane}.load_forward_policy",
+                              f"{data}.ForwardInputs"},  # the script; see below
+        "forecast_govern.py": {f"{lane}.load_forward_policy"},  # the first day only
     }  # fmt: skip
+    passes = "packages/kestrel_validation/src/kestrel_validation/forecast_cloud.py"
     seen = set()
     for p in [*ROOT.glob("packages/*/src/**/*.py"), *ROOT.glob("services/*/src/**/*.py"),
               *ROOT.glob("scripts/**/*.py")]:  # fmt: skip
@@ -91,7 +95,9 @@ def test_only_ingest_and_the_forecast_job_reach_the_forward_lane() -> None:
         mods = {a.name for n in ast.walk(ast.parse(p.read_text())) if isinstance(n, ast.Import)
                 for a in n.names}  # fmt: skip
         assert not whole | (mods & {lane, data}), p
-        if got:
+        if p == ROOT / passes:  # the cloud passes read a verified snapshot, nothing else
+            assert got == {f"{data}.ForwardInputs"}, p
+        elif got:
             assert got == allowed.get(p.name), p
             seen.add(p.name)
     assert seen == set(allowed)

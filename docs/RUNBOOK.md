@@ -157,9 +157,9 @@ uv run python -m kestrel_validation.ladder      # pre-holdout data; reports in d
 #   uv run python -m kestrel_validation.ladder_diagnose
 # Only if the ladder's window, refit or data length changes (simulation, 1-2 hours):
 #   uv run python -m kestrel_validation.ladder_calibration --reps 500 --margin 2 --phase 4
-uv run python scripts/forecast_job.py freeze    # writes config/forecasters/ and forecast_events.json: review
-uv run python scripts/forecast_job.py init      # registers them in data/forecast_rehearsal/
-uv run python scripts/forecast_job.py run       # every session, 20 to 60 minutes after the close
+uv run python -m scripts.forecast_job freeze    # writes config/forecasters/ and forecast_events.json: review
+uv run python -m scripts.forecast_job init      # registers them in data/forecast_rehearsal/
+uv run python -m scripts.forecast_job run       # every session, 20 to 60 minutes after the close
 ```
 - `run` is safe to repeat. After close + 60 minutes it only resolves; that session is missed.
 - Outcomes are final one session later, so the newest session always shows as unresolved.
@@ -317,6 +317,9 @@ Terraform does not manage these bindings; apply neither adds nor removes them.
 JIT grant first (above): kst-governance for drain; kst-governance + kst-promotion for evaluate.
     uv run python scripts/governance_job.py drain            # decide research submissions
     uv run python scripts/governance_job.py evaluate --seq N --hash H   # gates + holdout read
+The official forecast ledger uses the same file on Cloud Run, never impersonating:
+    python -m scripts.governance_job forecast-govern     # the scheduled job
+    ... forecast-init | forecast-verify | forecast-repair --seq N --hash H   # owner, one-off
 drain exit 1 = stopped on an undecided message (left queued; fix the cause, rerun).
 "deferred" messages (dependency not recorded yet) come back after a 60-600 s back-off;
 after 20 deliveries they go to kestrel-trial-submissions-dead (alert email fires). Inspect:
