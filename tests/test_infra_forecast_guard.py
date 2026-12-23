@@ -142,7 +142,13 @@ def test_schedules_start_paused_and_hold_no_overrides() -> None:
     for v in ("forecast_digest_live", "forecast_schedules_live"):
         assert body_var(v)["default"] is False
     assert s["time_zone"] == "America/New_York"
-    assert s["retry_config"] == [{"retry_count": 0}]
+    # 0 retries is Google's default. Writing it out shows as a change in every plan; hiding
+    # it with ignore_changes would hide retries, a pause or a schedule changed by hand.
+    assert set(s) == {"for_each", "name", "region", "schedule", "time_zone", "paused",
+                      "attempt_deadline", "http_target", "lifecycle", "depends_on"}  # fmt: skip
+    assert s["schedule"] == "${each.value.schedule}"
+    (life,) = s["lifecycle"]
+    assert set(life) == {"precondition"}
     (http,) = s["http_target"]
     assert http["uri"].endswith("jobs/${google_cloud_run_v2_job.forecast[each.key].name}:run")
     assert set(http) == {"http_method", "uri", "oauth_token"}  # no body: no overrides

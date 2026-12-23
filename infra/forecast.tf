@@ -347,9 +347,9 @@ resource "google_cloud_scheduler_job" "forecast" {
   paused           = each.key == "digest" ? !var.forecast_digest_live : !var.forecast_schedules_live
   attempt_deadline = "60s"
 
-  retry_config {
-    retry_count = 0
-  }
+  # No retry_config on purpose. Cloud Scheduler's default is 0 retries and Google leaves
+  # default values out of its answer, so an explicit 0 shows as a change in every plan.
+  # Never ignore_changes instead: retries added by hand must show up as drift.
 
   http_target {
     http_method = "POST"

@@ -393,7 +393,12 @@ export KESTREL_MODE=paper KESTREL_GCP_PROJECT_ID=$P
    paused): add `forecast_image_digest = "sha256:..."` to the tfvars file and leave
    `forecast_schedules_live` and `forecast_digest_live` out. Plan and apply as in step 1; expect
    **12 to add** (4 jobs, 4 invoker grants, 4 schedules), 0 to change, 0 to destroy.
-   All four must read PAUSED: `gcloud scheduler jobs list --location=$R --project=$P`
+   Then all four must read PAUSED, and the retry count must be empty or 0 (0 is Google's default
+   and is not shown), and a fresh plan must say "No changes":
+   ```sh
+   gcloud scheduler jobs list --location=$R --project=$P \
+     --format='table(name.basename(),state,retryConfig.retryCount:label=RETRIES)'
+   ```
 5. **Seed the switch** (creates only what is missing): `uv run python scripts/seed_kill_switches.py`,
    then again with `--apply`. `uv run python scripts/kill_switch.py status` must show global and forecasting not halted.
 6. **Access check**, once per account; every line must say PASS:
@@ -418,7 +423,8 @@ export KESTREL_MODE=paper KESTREL_GCP_PROJECT_ID=$P
 8. **Start the ledger**: `run govern scripts.governance_job,forecast-init`, then
    `run govern scripts.governance_job,forecast-verify`: 6 forecasters, 14 trials, status ok.
    If init was interrupted, run it again (repair the checkpoint first if verify asks for it).
-9. **Go live** before the next close: `forecast_schedules_live = true`; plan, apply.
+9. **Go live** before the next close: `forecast_schedules_live = true`; plan, apply. Repeat the
+   schedule list from step 4: three ENABLED, digest PAUSED, retries empty or 0.
 10. **Slack**: once a scoreboard exists, `run digest scripts.forecast_cloud,digest,--dry-run-post`.
     Approve that post, then `forecast_digest_live = true`; plan, apply.
 
