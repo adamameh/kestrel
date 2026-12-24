@@ -114,4 +114,4 @@ def test_changed_settings_stop_every_job_before_anything_is_locked(
 def test_which_image_this_is() -> None:
     """The one line that separates B1 from B2."""
     src = ROOT / "packages/kestrel_validation/src/kestrel_validation/forecast_settings.py"
-    assert "WRITE_NEW_FORMAT: bool = False\n" in src.read_text()
+    assert "WRITE_NEW_FORMAT: bool = True\n" in src.read_text()

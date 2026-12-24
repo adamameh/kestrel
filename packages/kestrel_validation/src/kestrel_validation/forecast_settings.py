@@ -36,7 +36,7 @@ from kestrel_validation.ladder import SYMBOLS
 __all__ = ["WRITE_NEW_FORMAT", "ForecastSettings", "Limits", "SettingsMismatch",
            "check_settings", "recorded_settings", "settings_in_use"]  # fmt: skip
 
-WRITE_NEW_FORMAT: bool = False
+WRITE_NEW_FORMAT: bool = True
 _FROZEN = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
 
 

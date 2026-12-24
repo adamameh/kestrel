@@ -29,6 +29,7 @@ from kestrel_core.market_calendar import CalendarSnapshot, SessionSpec
 from kestrel_lake.forward import load_forward_policy
 from kestrel_lake.snapshot import fetch_snapshot, publish_snapshot, read_manifest
 from kestrel_validation.forecast_data import ForwardInputs
+from kestrel_validation.forecast_settings import recorded_settings
 
 c = h.c  # the fixture
 D1, D2, D3, D4 = h.D1, h.D2, h.D3, h.D4
@@ -148,6 +149,8 @@ def test_the_clock_change_moves_the_lock(
     policy = load_forward_policy().model_copy(update={"forward_start": days[0]})
     monkeypatch.setattr(job, "load_forward_policy", lambda: policy)  # keeps the download small
     monkeypatch.setattr(forecast_govern, "load_forward_policy", lambda: policy)
+    known = recorded_settings(job.CONFIG).sha256  # the moved start is this test's own
+    monkeypatch.setattr(job, "new_settings_hash", lambda: known)
     c.alpaca.sessions = dict.fromkeys((*days, date(2027, 3, 16)), ("09:30", "16:00"))
 
     def at(day: date, minutes: float, cmd: str) -> None:
