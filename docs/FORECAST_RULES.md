@@ -31,7 +31,8 @@ approves that path, each model is judged once, against its benchmark, on mean da
   one 5% (Holm). It is separate from the 5% of the forward checkpoints.
 - **FAIL**: the improvement is below the 5th percentile of what the research estimate predicts for a
   period of that length (resampled blocks of the research daily loss differences).
-- **INCONCLUSIVE**: anything else. Missing the 5% test alone is not FAIL.
+- **INCONCLUSIVE**: anything else. Missing the 5% test alone is not FAIL. A result that meets both PASS
+  and FAIL (a real gain, but far below the research one) is INCONCLUSIVE too (owner, 2026-12-24).
 - `har_rv_log` was designed after seeing research results, so its research estimate is probably too
   high and FAIL is more likely than 5% even if it has a smaller real edge.
 

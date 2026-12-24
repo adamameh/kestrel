@@ -24,12 +24,12 @@ import json
 import sys
 import tempfile
 from collections.abc import Callable, Sequence
-from datetime import timedelta
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, Final
 
 from google.cloud import storage  # type: ignore[attr-defined]  # no py.typed
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from scripts import forecast_access
 
 from kestrel_alerts.slack import AlertSink, SlackWebhookSink, load_webhook_url
@@ -92,6 +92,27 @@ class CloudConfig(BaseModel):
     ingest_sa: str
     forecaster_sa: str
     alerts_sa: str
+
+
+class _BadSnapshot(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    session: date
+    reason: str = Field(min_length=1)
+    approved_by: str = Field(min_length=1)
+    approved_on: date
+
+
+class _BadSnapshots(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    rule: str
+    snapshots: tuple[_BadSnapshot, ...]
+
+
+def bad_snapshots() -> frozenset[date]:
+    """Sessions whose sealed snapshot the owner declared bad. No default: a missing or
+    invalid file fails the job."""
+    raw = (CONFIG / "governance" / "bad_snapshots.json").read_text()
+    return frozenset(x.session for x in _BadSnapshots.model_validate_json(raw).snapshots)
 
 
 def load_config() -> CloudConfig:
@@ -184,7 +205,7 @@ def cmd_ingest(cfg: CloudConfig) -> int:
         if s is None or now < data_ready_at(s):
             return 0
         # Start from the last snapshot, so earlier rows are kept and merged, never lost.
-        before = latest_manifest(objects, today)
+        before = latest_manifest(objects, today, skip=bad_snapshots())
         if before is not None:
             fetch_snapshot(objects, before, FORWARD_ROOT)
         run_download(client, FORWARD_ROOT, symbols=list(SYMBOLS), start=first, end=today,

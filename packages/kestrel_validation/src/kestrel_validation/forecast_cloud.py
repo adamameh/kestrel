@@ -16,6 +16,7 @@ Everything written to the forward bucket is create-only:
 ``state/{day}/ready.json``, ``state/{day}/done-{version}.json``,
 ``state/{day}/halted.json``, ``state/{day}/stopped.json`` (why a day was stopped),
 ``state/{day}/checked.json`` (its data is fine), ``state/{day}/closed.json``,
+``state/{day}/last-ok.json`` (ingest can build on the last snapshot),
 ``scoreboard/{day}.json``,
 ``state/{day}/alerted-{kind}.json`` (an alert that must not repeat every ten minutes).
 Both passes may run any number of times; idle ones leave before opening the ledger.
@@ -38,8 +39,10 @@ from kestrel_lake.schemas import LakeError, WrongFeed
 from kestrel_lake.snapshot import (
     SnapshotManifest,
     SnapshotObjects,
+    check_snapshot,
     fetch_snapshot,
     latest_calendar,
+    latest_manifest,
     read_manifest,
 )
 from kestrel_models.base import DailySeries, FitError
@@ -119,6 +122,7 @@ class Governance:
     warn: Alert  # a log line at WARNING, no email
     workdir: Path  # empty, private to this run
     blocked: str | None = None  # the settings are not the reviewed ones: accept nothing
+    bad_snapshots: frozenset[date] = frozenset()  # declared bad by the owner
 
 
 def _no_data(symbol: str, day: date, excluded: Collection[date] = ()) -> DailySeries:  # noqa: ARG001
@@ -199,6 +203,8 @@ def _pass(g: Governance, out: PassReport) -> None:
     if known is None:
         out.rc = _alert_once(g, today, "no_calendar", "no recent calendar: nothing can be decided")
         return
+    if known.fetched_on != today or known.snapshot is None:  # else ingest builds on today's
+        out.rc |= _check_last(g, today)
     cal = known.calendar
     s = cal.session_on(today)  # raises if the stored calendar does not reach today
     if s is None or now < data_ready_at(s) or g.objects.read(_state(today, "closed")) is not None:
@@ -233,6 +239,22 @@ def _pass(g: Governance, out: PassReport) -> None:
     _decide(g, cal, s, ledger, out, inputs=settle_with, complete=snap is not None)
     ledger.entries()  # verified once more, with what this pass added
     out.chain = "ok"
+
+
+def _check_last(g: Governance, today: date) -> int:
+    """Ingest builds on the newest earlier snapshot, so a bad one stops it for good. Say so
+    on every day it lasts, weekends too. Once a day is enough: snapshots do not change."""
+    if g.objects.read(_state(today, "last-ok")) is not None:
+        return 0
+    try:
+        m = latest_manifest(g.objects, today - timedelta(days=1), skip=g.bad_snapshots)
+        if m is not None:
+            check_snapshot(g.objects, m)
+    except LakeError as exc:
+        return _alert_once(g, today, "ingest_stuck", f"{today}: no new data can be sealed: {exc}. "
+                           "RUNBOOK: Bad sealed snapshot"[:400])  # fmt: skip
+    g.objects.create(_state(today, "last-ok"), b"{}")
+    return 0
 
 
 def _fetched(g: Governance, day: date, snap: SnapshotManifest) -> bool:
@@ -304,11 +326,11 @@ def _settle(  # noqa: PLR0913, PLR0917 - internal step of govern_pass
 
 
 def _drain(g: Governance, s: Session, ledger: ForecastLedger, out: PassReport) -> str | None:
-    """Judge the queue. Every rejection is logged with its reason; one that is neither late
-    nor under a halt (those days get their own email) also alerts at once."""
+    """Judge the queue. Every rejection is logged with its reason, and all of a pass go into
+    one alert. It also fails the run: a second, separate email policy watches that."""
     day = s.day
     names = {f.forecaster_id for f in ledger.versions().values()}
-    serious: list[str] = []
+    refused: list[str] = []
 
     def halted() -> bool:
         if not g.switches.is_halted(FORECASTING_SCOPE):
@@ -329,18 +351,18 @@ def _drain(g: Governance, s: Session, ledger: ForecastLedger, out: PassReport) -
             who, session = sender(raw, names)
             text = f"{who}: {shown(why)}"
             g.warn("forecast_rejected", f"{day}: {text}")
-            if why != HALTED and not why.startswith("late"):
-                serious.append(text)
-                if session == day.isoformat():
-                    _mark(g, day, _reason_of(why))
+            refused.append(text)
+            covered = why == HALTED or why.startswith("late")  # the day has its own reason
+            if session == day.isoformat() and not covered:
+                _mark(g, day, _reason_of(why))
         return outcome, why
 
     try:
         stopped = g.drain(judge)
     except Exception as exc:  # noqa: BLE001 - alerted below; a missed day is still recorded
         stopped = f"the forecast queue cannot be read: {type(exc).__name__}: {exc}"[:300]
-    if serious:
-        g.alert("forecast_rejected", f"{day}: {'; '.join(serious)}"[:400])
+    if refused:
+        g.alert("forecast_rejected", f"{day}: {'; '.join(refused)}"[:400])
         out.rc = 1
     if stopped is not None:
         g.alert("drain_stopped", stopped)

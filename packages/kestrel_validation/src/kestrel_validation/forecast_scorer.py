@@ -17,7 +17,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Final
@@ -46,8 +46,8 @@ from kestrel_validation.forecast_stats import (
     squared_error,
 )
 
-__all__ = ["CheckpointResult", "Score", "checkpoints", "outcome_of", "record_checkpoints",
-           "resolve_due", "score"]  # fmt: skip
+__all__ = ["CheckpointResult", "Score", "checkpoints", "loss_of", "outcome_of",
+           "record_checkpoints", "resolve_due", "score", "truth_of"]  # fmt: skip
 
 # What each target must beat.
 BASELINE: Final[dict[Target, str]] = {
@@ -105,7 +105,7 @@ def resolve_due(
     return resolved, pending
 
 
-def _truth(o: Outcome, t: Target, cut: float | None) -> float | None:
+def truth_of(o: Outcome, t: Target, cut: float | None) -> float | None:
     """The realized value (events as 0/1); None if undefined for that session."""
     if t == "rv":
         return o.rv
@@ -113,6 +113,11 @@ def _truth(o: Outcome, t: Target, cut: float | None) -> float | None:
         return None if cut is None else float(o.rv > cut)
     v = {"up": o.up, "inside_1": o.inside_1, "inside_165": o.inside_165}[t]
     return None if v is None else float(v)
+
+
+def loss_of(t: Target) -> Callable[[float, float], float]:
+    """What a checkpoint compares. The Brier score is the squared error."""
+    return qlike if t == "rv" else squared_error
 
 
 Pairs = dict[date, list[tuple[float, float]]]  # session -> (forecast, truth) per symbol
@@ -125,7 +130,7 @@ def _pairs(f: FrozenForecaster, t: Target, batches: Sequence[Batch],
         r = res.get(b.target_session)
         if b.version != f.version or r is None:
             continue
-        row = [(b.values[s][t], _truth(r.outcomes[s], t, f.vol_cut.get(s)))
+        row = [(b.values[s][t], truth_of(r.outcomes[s], t, f.vol_cut.get(s)))
                for s in sorted(b.values) if (s, b.target_session) not in void]  # fmt: skip
         full = [(p, y) for p, y in row if y is not None]
         if full and len(full) == len(row):
@@ -245,7 +250,7 @@ def checkpoints(ledger: ForecastLedger) -> list[CheckpointResult]:
                 if any(d <= days[-1] and d not in res and not all((s, d) in void for s in f.fits)
                        for d in issued[f.version] & issued[ref.version]):  # fmt: skip
                     continue  # its outcome would change which days are the first ones
-                loss = qlike if t == "rv" else squared_error  # Brier is squared error
+                loss = loss_of(t)
                 old = [_mean([loss(p, y) for p, y in theirs[d]]) for d in days]
                 new = [_mean([loss(p, y) for p, y in mine[d]]) for d in days]
                 tests.append((f, t, diebold_mariano(old, new), days))

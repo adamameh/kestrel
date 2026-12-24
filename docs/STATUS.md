@@ -20,8 +20,10 @@ Findings and decisions: [audit-2026-12-24.md](audit-2026-12-24.md). Rules: [FORE
 - **Not built**: the holdout path and the governance check of the decay limits.
 - **Risks**: until the new image runs, the deployed one writes running scores to `scoreboard/` from
   2026-12-29. After B2 has run, never go back past B1. A bad sealed snapshot also stops later ingests.
-- **Next (owner)**: review and merge; deploy B1, then the branch head, before the close on 2026-12-29;
-  run `python -m kestrel_validation.loss_diagnostics`.
+- **Added after the owner's review**: every rejection emails; a bad sealed snapshot alerts daily and can be
+  skipped by an owner list; diagnostics refuse sealed days and report power at the live checkpoints.
+- **Next (owner)**: [deploy-audit-fixes.md](deploy-audit-fixes.md), B1 then the branch head, both before
+  13:00 New York on 2026-12-29; run `uv run python -m kestrel_validation.loss_diagnostics`.
 
 ## 5A.2b live state (2026-12-23, reported by the owner)
 - Apply 1 done (30 added) and apply 2 done (12 added); 0 changed, 0 destroyed in both.

@@ -130,6 +130,7 @@ def _govern(cfg: fc.CloudConfig, opened: Stores) -> int:
             expected=frozenset(f.version for f in load_forecasters(fc.CONFIG)),
             render=lambda led, rep, now: "\n".join(digest_lines(led, rep, now, counted=True)),
             alert=fc.alert, warn=fc.warn, workdir=Path(tmp), blocked=_blocked(),
+            bad_snapshots=fc.bad_snapshots(),
         ))  # fmt: skip
     word = "pass complete" if out.rc == 0 else "pass needs attention"
     fc.info("govern_ran", f"{word}: {out.line()}")

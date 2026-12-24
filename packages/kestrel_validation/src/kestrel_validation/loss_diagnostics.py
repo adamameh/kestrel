@@ -8,6 +8,11 @@ pre-holdout days, and chooses nothing. No gate, ledger, scorer or job module may
 (static guard). The full run first reproduces the recorded ladder losses and stops if it
 cannot, so it describes the same data.
 
+SEALED HOLDOUT. Three walls, each enough alone: the run stops before loading if any lake
+file holds a row dated on or after ``holdout_start`` (it counts such rows, it does not read
+their values); the reader's own filter drops such rows; and ``analyse`` refuses a series
+with such a day. Tested with made-up rows past the cutoff.
+
 * per-day QLIKE losses, saved as JSON; Diebold-Mariano on their differences
 * power of a one-sided 5% test over ``HOLDOUT_DAYS`` sessions, and the 5th percentile of the
   mean improvement: the FAIL line of docs/FORECAST_RULES.md
@@ -15,6 +20,8 @@ cannot, so it describes the same data.
   mean more than 5% from 1 AND |HAC t| > 1.96. Only then is the optional trial drafted.
 * ageing: a fit left alone for up to three years against one refitted every 21 sessions
 * ``h001_band`` coverage against what a 20-session estimate alone would cause
+* power at the three live checkpoints, with their real alphas, Holm over every registered
+  trial and each target's own reference (``live_improvements``, ``checkpoint_power``)
 * decay limits: rolling 60-session mean loss, about one false alarm in 504 sessions
 """
 
@@ -34,14 +41,18 @@ from typing import Any, Final
 import numpy as np
 from scipy import stats as sps
 
+from kestrel_lake.holdout import HoldoutSealedError, load_policy
 from kestrel_models import MODELS, DailySeries, FitError
 from kestrel_models.forecaster import BANDS, FrozenForecaster, band_variance
 from kestrel_validation import ladder
-from kestrel_validation.forecast_freeze import load_forecasters
-from kestrel_validation.forecast_stats import TestResult, brier, diebold_mariano, qlike
+from kestrel_validation.forecast_freeze import freeze_all, load_forecasters
+from kestrel_validation.forecast_ledger import AlphaPlan, load_alpha_plan
+from kestrel_validation.forecast_scorer import BASELINE, loss_of, outcome_of, truth_of
+from kestrel_validation.forecast_stats import TestResult, brier, diebold_mariano, holm, qlike
 
-__all__ = ["Bias", "Coverage", "Power", "ageing", "bias", "coverage", "decay_limit", "power",
-           "power_from_t", "variance_losses", "window_only"]  # fmt: skip
+__all__ = ["Bias", "Coverage", "Power", "ageing", "bias", "checkpoint_power", "coverage",
+           "decay_limit", "live_improvements", "power", "power_from_t", "variance_losses",
+           "window_only"]  # fmt: skip
 
 REPORTS: Final = Path(__file__).resolve().parents[4] / "config" / "governance" / "ladder_reports"
 CONFIG: Final = REPORTS.parents[1]
@@ -105,6 +116,79 @@ def power(
 def power_from_t(t: float, n: int, days: int = HOLDOUT_DAYS) -> float:
     """The same chance from a recorded t alone: a normal approximation, no data."""
     return float(sps.nct.sf(sps.t.isf(ALPHA, days - 1), days - 1, t * math.sqrt(days / n)))
+
+
+# ------------------------------------------------------------------ live checkpoints
+Improvements = dict[str, list[float]]  # "forecaster / target" -> daily gain on its reference
+
+
+def live_improvements(
+    series: Sequence[DailySeries], window: int, *, refreeze: int = 250
+) -> tuple[Improvements, int]:
+    """The live comparison replayed on research days: every forecaster frozen on the
+    ``window`` sessions before, left alone for ``refreeze`` sessions (the longest checkpoint),
+    scored by the live scorer's rules against its own live reference. Also returns the
+    number of registered trials, tested or not."""
+    n, out, trials = len(series[0]), dict[str, list[float]](), 0
+    for start in range(window, n, refreeze):
+        _, fs = freeze_all([s.slice(start - window, start) for s in series],
+                           ("ewma", "har_rv_log"), window)  # fmt: skip
+        by_id = {f.forecaster_id: f for f in fs}
+        trials = sum(len(f.targets) for f in fs)
+        for i in range(start, min(start + refreeze, n)):
+            loss: dict[tuple[str, str], float] = {}
+            for s in series:
+                past, o = s.slice(i - 250, i), outcome_of(s.slice(i - 250, i + 1))
+                for f in fs:
+                    for t, x in f.forecast(past).items():
+                        y = truth_of(o, t, f.vol_cut.get(s.symbol))
+                        if y is None:
+                            raise FitError(f"{s.symbol} {s.days[i]}: {t} is undefined")
+                        key = (f.forecaster_id, t)
+                        loss[key] = loss.get(key, 0.0) + loss_of(t)(x, y) / len(series)
+            for f in fs:
+                for t in f.targets:
+                    ref = by_id[BASELINE[t]].forecaster_id
+                    if ref != f.forecaster_id:
+                        gain = loss[ref, t] - loss[f.forecaster_id, t]
+                        out.setdefault(f"{f.forecaster_id} / {t} over {ref}", []).append(gain)
+    return out, trials
+
+
+@dataclass(frozen=True)
+class CheckpointPower:
+    pair: str
+    mean_gain: float
+    at: dict[int, float]  # resolved days -> chance of a "yes" at that checkpoint
+    any_by_end: float  # chance of a "yes" at one checkpoint or more
+
+
+def checkpoint_power(
+    gains: Mapping[str, Sequence[float]], trials: int, plan: AlphaPlan, *,
+    paths: int = PATHS, seed: int = SEED,
+) -> list[CheckpointPower]:  # fmt: skip
+    """All tests resampled on the same days, then judged exactly as live: one-sided
+    Diebold-Mariano on the first n days, Holm over ``trials`` at that checkpoint's alpha,
+    a trial without a test counting with p = 1."""
+    names = list(gains)
+    if len(names) > trials:
+        raise FitError("more tests than registered trials")
+    x = np.asarray([gains[k] for k in names], dtype=float)
+    last = max(c.days for c in plan.checkpoints)
+    days = _paths(range(x.shape[1]), last, paths, seed).astype(int)
+    zero = [0.0] * last
+    yes = np.zeros((len(plan.checkpoints), len(names), paths), dtype=bool)
+    for j, idx in enumerate(days):
+        rows = x[:, idx]
+        for c, cp in enumerate(plan.checkpoints):
+            ps = [diebold_mariano(r[: cp.days].tolist(), zero[: cp.days]).p for r in rows]
+            ps += [1.0] * (trials - len(names))
+            yes[c, :, j] = holm(ps, cp.alpha)[: len(names)]
+    return [CheckpointPower(k, float(x[i].mean()),
+                            {cp.days: float(yes[c, i].mean())
+                             for c, cp in enumerate(plan.checkpoints)},
+                            float(yes[:, i].any(axis=0).mean()))
+            for i, k in enumerate(names)]  # fmt: skip
 
 
 # ------------------------------------------------------------------ bias and ageing
@@ -260,10 +344,17 @@ def _check(losses: Mapping[str, Sequence[float]], series: Sequence[DailySeries])
             raise FitError(f"{m}: the recorded ladder loss is not reproduced")
 
 
+def _refuse_sealed_days(series: Sequence[DailySeries]) -> None:
+    start = load_policy().holdout_start
+    if any(d >= start for s in series for d in s.days):
+        raise HoldoutSealedError(f"a series reaches the sealed holdout (from {start})")
+
+
 def analyse(
     series: Sequence[DailySeries], *, window: int = ladder.WINDOW, paths: int = PATHS,
     check: Callable[[Mapping[str, Sequence[float]], Sequence[DailySeries]], None] = _check,
 ) -> dict[str, Any]:  # fmt: skip
+    _refuse_sealed_days(series)
     f = {m: [ladder.walk(m, s, window).forecasts for s in series] for m in VOL_MODELS}
     losses = variance_losses(series, f, window)
     check(losses, series)
@@ -277,6 +368,9 @@ def analyse(
     up = [math.fsum(brier(p[i], s.ret[window + i] > 0) for p, s in zip(rate, series, strict=True))
           / len(series) for i in range(len(rate[0]))]  # fmt: skip
     band = next(x for x in load_forecasters(CONFIG) if x.forecaster_id == "h001_band")
+    gains, trials = live_improvements(series, window)
+    plan = load_alpha_plan()
+    live = checkpoint_power(gains, trials, plan, paths=paths)
     limits = {m: decay_limit(losses[m], paths=paths) for m in VOL_MODELS}
     limits["base_rate"] = decay_limit(up, paths=paths)
     if {s.symbol for s in series} == set(band.fits):
@@ -286,6 +380,11 @@ def analyse(
         "window": {"first_day": str(series[0].days[window]), "last_day": str(series[0].days[-1])},
         "diebold_mariano": {k: asdict(v) for k, v in dm.items()},
         "power": {k: asdict(v) for k, v in pw.items()},
+        "live_checkpoints": {
+            "alpha": {c.days: c.alpha for c in plan.checkpoints},
+            "trials": trials,
+            "tests": [asdict(p) for p in live],
+        },
         "bias": {k: {**asdict(v), "found": v.found} for k, v in biases.items()},
         "ageing_har_rv_log": ageing("har_rv_log", series, f["har_rv_log"], window),
         "coverage": [asdict(c) for c in coverage(series)],
@@ -302,6 +401,14 @@ def lines(r: Mapping[str, Any]) -> list[str]:
             f"{k}: mean QLIKE gain {t['mean']:.4f}, t={t['t']:.2f}, p={t['p']:.4f}; over "
             f"{p['days']} sessions: power {p['power']:.0%}, FAIL below {p['fail_line']:.4f}"
         )
+    lc = r["live_checkpoints"]
+    plan = ", ".join(f"day {d} alpha {a}" for d, a in lc["alpha"].items())
+    out.append(f"power at the live checkpoints ({plan}; Holm over {lc['trials']}), if the live "
+               "edge is as large as in research, which is probably too hopeful:")  # fmt: skip
+    for p in lc["tests"]:
+        at = ", ".join(f"day {d} {v:.0%}" for d, v in p["at"].items())
+        out.append(f"  {p['pair']}: gain {p['mean_gain']:+.4f}; {at}; "
+                   f"at one or more {p['any_by_end']:.0%}")  # fmt: skip
     for k, b in r["bias"].items():
         out.append(
             f"bias {k}: realized/forecast {b['ratio']:.3f} (t={b['t']:.2f}): "

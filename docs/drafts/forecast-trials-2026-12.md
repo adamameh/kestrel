@@ -36,13 +36,23 @@ forecaster with its own name and version hash.
 - **Hypothesis**: the 1.65 band holds less than 90% because its volatility comes from only 20 sessions,
   not because returns are unusual. For normal returns a 20-session estimate gives 88.5%; research saw
   88.4%. The multiplier that gives 90% with that window is 1.7247 (Student t, 20 degrees).
-- **Definition**: band = 1.725 x the same 20-session rolling volatility. A new target, `inside_1725`.
+- **Forecast**: a 90% interval, 0 plus or minus 1.725 x the 20-session rolling volatility of `h001_band`.
   1.725 comes from the formula, not from a search over the data.
-- **Test**: coverage over the research window against 90%, two-sided 5%, with errors that allow for
-  neighbouring days being alike.
-- **It fails if** 90% is rejected. This is a claim about calibration, not about an edge.
-- **Open**: a live test needs a reference forecaster for the new target, and that one would count as a
-  trial too. The table assumes the constant 90% is the reference and is not counted. Owner to decide.
+- **Reference** (owner, 2026-12-24): `h001_band` on the same days, its interval being 0 plus or minus
+  1.65 x the same volatility.
+- **Test (this is the trial)**: the interval score at 90%, lower is better: the width, plus 20 x the
+  distance by which the return misses the interval (2 / 0.10 = 20). Divided by that day's 20-session
+  volatility, the same number for both, so no symbol dominates. Averaged over symbols, then one-sided 5%
+  Diebold-Mariano on the daily differences.
+- **Coverage check (no second trial)**: the share of returns inside each band against 90%, two-sided 5%,
+  with errors that allow for neighbouring days being alike.
+- **It passes only if** it wins on the interval score and its own coverage is not rejected. It fails if its
+  coverage is rejected. Anything else is inconclusive.
+- **Expect little power**: for normal returns the wider band improves the score by only about 0.24%.
+  Over the 1,377 research days that is a 22% chance of a pass if the four symbols moved as one, and 53% if
+  they were independent. The truth lies in between.
+- **Before a live test**: the ledger holds probabilities and variances, not intervals. It would need a new
+  target and a scorer rule, both reviewed.
 
 ## 3. `har_rv_log_neg` (4 trials: inside_1, inside_165, vol_high, rv)
 - **Hypothesis**: a fall raises the next day's volatility more than an equal rise does.

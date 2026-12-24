@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Collection, Iterator
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from pathlib import Path, PurePosixPath
@@ -36,6 +37,7 @@ __all__ = [
     "KnownCalendar",
     "SnapshotManifest",
     "SnapshotObjects",
+    "check_snapshot",
     "fetch_snapshot",
     "has_calendar",
     "latest_calendar",
@@ -164,11 +166,19 @@ def read_manifest(objects: SnapshotObjects, day: date) -> SnapshotManifest | Non
 
 
 def latest_manifest(
-    objects: SnapshotObjects, day: date, search_days: int = SEARCH_DAYS
+    objects: SnapshotObjects,
+    day: date,
+    search_days: int = SEARCH_DAYS,
+    *,
+    skip: Collection[date] = (),
 ) -> SnapshotManifest | None:
-    """The newest snapshot dated on or before ``day``, at most ``search_days`` back."""
+    """The newest snapshot dated on or before ``day``, at most ``search_days`` back.
+    ``skip``: snapshots the owner has declared bad; they are not even read."""
     for i in range(search_days + 1):
-        m = read_manifest(objects, day - timedelta(days=i))
+        d = day - timedelta(days=i)
+        if d in skip:
+            continue
+        m = read_manifest(objects, d)
         if m is not None:
             return m
     return None
@@ -214,11 +224,8 @@ def publish_snapshot(  # noqa: PLR0913 - one call seals one snapshot
     return won
 
 
-def fetch_snapshot(objects: SnapshotObjects, m: SnapshotManifest, dest: Path) -> None:
-    """Download into the empty directory ``dest``; every byte must match the manifest, and
-    nothing is written unless the snapshot is SIP."""
-    if dest.exists() and any(dest.iterdir()):
-        raise LakeError(f"{dest} is not empty")
+def _verified(objects: SnapshotObjects, m: SnapshotManifest) -> Iterator[tuple[str, bytes]]:
+    """Every file of the snapshot, checked. Paths and feed are checked before the first."""
     for rel in m.files:
         parts = PurePosixPath(rel)
         if parts.is_absolute() or ".." in parts.parts or "\\" in rel:
@@ -233,6 +240,21 @@ def fetch_snapshot(objects: SnapshotObjects, m: SnapshotManifest, dest: Path) ->
         data = objects.read(_file_name(m.session, m.attempt, rel))
         if data is None or hashlib.sha256(data).hexdigest() != sha:
             raise LakeError(f"snapshot {m.session}: {rel} is missing or changed")
+        yield rel, data
+
+
+def check_snapshot(objects: SnapshotObjects, m: SnapshotManifest) -> None:
+    """Raise what ``fetch_snapshot`` would, and write nothing."""
+    for _ in _verified(objects, m):
+        pass
+
+
+def fetch_snapshot(objects: SnapshotObjects, m: SnapshotManifest, dest: Path) -> None:
+    """Download into the empty directory ``dest``; every byte must match the manifest, and
+    nothing is written unless the snapshot is SIP."""
+    if dest.exists() and any(dest.iterdir()):
+        raise LakeError(f"{dest} is not empty")
+    for rel, data in _verified(objects, m):
         path = dest / PurePosixPath(rel)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)

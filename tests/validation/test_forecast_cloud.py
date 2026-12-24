@@ -255,7 +255,7 @@ def test_a_halt_stops_forecasts_records_the_day_and_alerts(
     assert c.queue == []  # refused, not kept for later
     c.at(D3, 63)
     c.run("govern")
-    assert alerts(capsys) == ["halted", "missed"]
+    assert alerts(capsys) == ["halted", "forecast_rejected", "missed"]
     (m,) = c.of("missed")
     assert (m["data_session"], m["reason"], len(m["versions"])) == (str(D3), "halted", 2)
     assert {b["data_session"] for b in c.of("batch")} == {str(D2)}

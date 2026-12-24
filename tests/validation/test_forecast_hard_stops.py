@@ -5,17 +5,21 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 from collections.abc import Callable
 from datetime import date
+from pathlib import Path
 from typing import Any
 
 import pytest
 from scripts import forecast_cloud as job
 from tests.validation import test_forecast_cloud as h
 from tests.validation.forecast_cloud_history import after, official_day, steps
+from tests.validation.test_guards import ROOT
 
-from kestrel_lake.snapshot import read_manifest
+from kestrel_lake.snapshot import fetch_snapshot, read_manifest
 from kestrel_validation import forecast_limits, forecast_settings
+from kestrel_validation.forecast_data import ForwardInputs
 from kestrel_validation.forecast_intake import sender, shown
 
 c = h.c  # the fixture
@@ -101,19 +105,40 @@ def test_a_rejection_is_logged_alerted_and_becomes_the_reason(c: h.Cloud, lines:
     assert _ran(lines()) == ["pass complete: accepted 0, rejected 0, missed 1, scored 0, chain ok"]
 
 
-def test_a_late_forecast_is_a_warning_and_the_missed_email_covers_it(
-    c: h.Cloud, lines: Lines
-) -> None:
+def test_a_late_forecast_emails_like_any_other_rejection(c: h.Cloud, lines: Lines) -> None:
     after(c, 1)
     steps(c, D2, (20, "ingest"), (23, "govern"), (26, "forecast"))
     lines()
     c.at(D2, 63)
-    assert c.run("govern") == 0
+    assert c.run("govern") == 1
     said = lines()
     assert [x["severity"] for x in said if x.get("kestrel_event") == "forecast_rejected"] == [
         "WARNING", "WARNING"]  # fmt: skip
-    assert _alerts(said) == ["missed"]
+    assert _alerts(said) == ["forecast_rejected", "missed"]
     assert _missed(c) == [(str(D2), "late")]
+
+
+def test_a_rejection_under_a_halt_emails_too(c: h.Cloud, lines: Lines) -> None:
+    after(c, 1)
+    steps(c, D2, (20, "ingest"), (23, "govern"), (26, "forecast"))
+    c.flags.set("forecasting", True)
+    lines()
+    c.at(D2, 33)
+    assert c.run("govern") == 1
+    assert sorted(_alerts(lines())) == ["forecast_rejected", "halted"]
+    c.at(D2, 63)
+    c.run("govern")
+    assert _missed(c) == [(str(D2), "halted")]
+
+
+def test_the_alert_policy_emails_every_line_with_kestrel_alert() -> None:
+    """A rejection emails because of this filter, not because of its severity."""
+    tf = (ROOT / "infra" / "forecast.tf").read_text()
+    policy = tf[tf.index('"forecast_log"') :]
+    policy = policy[: policy.index("\nresource ")]
+    assert "jsonPayload.kestrel_alert:*" in policy
+    assert "severity" not in policy
+    assert "google_monitoring_notification_channel.owner_email" in policy
 
 
 def test_untrusted_text_is_never_repeated() -> None:
@@ -298,3 +323,88 @@ def test_a_normal_day_after_a_stopped_one(c: h.Cloud) -> None:
     assert _missed(c) == [(str(D2), "no_data")]
     official_day(c, D3)
     assert len(c.of("batch")) == 2
+
+
+# ------------------------------------------------------------------ a bad sealed snapshot
+def _bad(c: h.Cloud, day: date) -> bytes:
+    """One file of the sealed snapshot no longer matches its manifest."""
+    m = read_manifest(c.forward, day)
+    assert m is not None
+    rel = next(k for k in sorted(m.files) if k.startswith("bars_1m"))
+    c.forward.data[f"snapshots/{day}/{m.attempt}/{rel}"] = b"damaged"
+    return b"damaged"
+
+
+def _declare(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *days: date) -> None:
+    config = tmp_path / "config"
+    shutil.copytree(job.CONFIG, config)
+    path = config / "governance" / "bad_snapshots.json"
+    rows = [{"session": str(d), "reason": "damaged file", "approved_by": "adam",
+             "approved_on": "2026-12-24"} for d in days]  # fmt: skip
+    path.write_text(json.dumps({**json.loads(path.read_text()), "snapshots": rows}))
+    monkeypatch.setattr(job, "CONFIG", config)
+
+
+def test_a_bad_snapshot_stops_ingest_and_alerts_on_every_day(c: h.Cloud, lines: Lines) -> None:
+    after(c, 1)
+    steps(c, D2, (20, "ingest"))
+    _bad(c, D2)
+    sealed = {k: v for k, v in c.forward.data.items() if k.startswith("snapshots/2026-12-22")}
+    for day in (D3, h.D4, date(2026, 12, 25), date(2026, 12, 26)):  # a holiday and a Saturday too
+        lines()
+        for minutes in (-180, 23, 63):
+            c.at(day, minutes)
+            c.run("govern")
+        said = lines()
+        assert _alerts(said).count("ingest_stuck") == 1, day
+        (text,) = [x["message"] for x in said if x.get("kestrel_alert") == "ingest_stuck"]
+        assert "RUNBOOK: Bad sealed snapshot" in text
+    c.at(D3, 20)
+    assert c.run("ingest") == 1
+    assert read_manifest(c.forward, D3) is None
+    assert {k: c.forward.data[k] for k in sealed} == sealed
+
+
+def test_the_owner_can_go_on_without_touching_the_bad_snapshot(
+    c: h.Cloud, lines: Lines, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    after(c, 1)
+    steps(c, D2, (20, "ingest"))
+    _bad(c, D2)
+    c.at(D2, 63)
+    c.run("govern")
+    sealed = {k: v for k, v in c.forward.data.items() if k.startswith("snapshots/2026-12-22")}
+    _declare(tmp_path, monkeypatch, D2)
+    lines()
+    official_day(c, D3)  # built on D1, and D2's bars are downloaded again
+    assert "ingest_stuck" not in _alerts(lines())
+    fetched = read_manifest(c.forward, D3)
+    assert fetched is not None
+    fetch_snapshot(c.forward, fetched, tmp_path / "d3")
+    assert ForwardInputs(tmp_path / "d3").history("QQQ", D3).days == (D2, D3)
+    assert {b["data_session"] for b in c.of("batch")} == {str(D3)}  # D2 is never backfilled
+    assert _missed(c) == [(str(D2), "incomplete_data")]
+    assert {k: c.forward.data[k] for k in sealed} == sealed
+
+
+def test_an_unreadable_manifest_can_be_skipped_too(
+    c: h.Cloud, lines: Lines, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    after(c, 1)
+    steps(c, D2, (20, "ingest"))
+    c.forward.data[f"snapshots/{D2}.json"] = b"{not json"
+    c.at(D3, 20)
+    assert c.run("ingest") == 1
+    _declare(tmp_path, monkeypatch, D2)
+    lines()
+    steps(c, D3, (30, "ingest"), (33, "govern"))
+    assert _alerts(lines()) == []
+
+
+def test_nothing_is_declared_bad_today_and_the_list_has_no_default(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert job.bad_snapshots() == frozenset()
+    monkeypatch.setattr(job, "CONFIG", tmp_path)
+    with pytest.raises(OSError, match="bad_snapshots"):
+        job.bad_snapshots()

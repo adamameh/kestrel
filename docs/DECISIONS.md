@@ -249,9 +249,12 @@ describes the `local` backend used by tests. Earlier "Phase 5" means 5A/5B.
 - 2026-12-24 Feed: `sip` is one constant in kestrel_lake.schemas, checked when a snapshot is sealed and when it is used. Snapshots sealed before have no feed field and pass only on their inner manifest.json. A sealed snapshot of another feed is never used or replaced.
 - 2026-12-24 Settings: config/governance/forecast_settings.json lists what defines a forecast (feed, times, limits, baselines, versions, library versions). Code that differs does not run; new forecasts carry its hash. Old entries have none and are never compared with it.
 - 2026-12-24 Rollout in two images (owner: no one-way deploy): B1 (`23364e5`) reads old and new records and writes old ones; every later commit (B2) writes new ones. Switch: `WRITE_NEW_FORMAT` in forecast_settings.py. B2 to B1 is tested; anything older than B1 cannot read B2's records.
-- 2026-12-24 Range limits are wide on purpose (return 50%, variance 0.001 to 2500 percent squared): they catch unit and price errors, never a market move. My choice of numbers, owner to confirm.
+- 2026-12-24 Range limits are wide on purpose (return 50%, variance 0.001 to 2500 percent squared): they catch unit and price errors, never a market move. Approved by the owner.
 - 2026-12-24 A broken ledger chain cannot take a missed entry. The reason goes to `state/<day>/stopped.json`, the alert goes out, and the entry follows from the first run after the repair.
-- 2026-12-24 A late forecast, or one refused under a halt, logs a warning only, because the missed or halted email covers it. Every other rejection also emails and fails the run.
+- 2026-12-24 Every rejected forecast emails (`forecast_rejected`) and fails the run, late and halted ones too (owner). The email policy matches `kestrel_alert`, not severity, so the WARNING line alone would not.
+- 2026-12-24 OWNER DECIDED: range limits approved; PASS and FAIL together = INCONCLUSIVE; a bad sealed snapshot keeps ingest stopped and alerts every day; h001_wide is compared with h001_band by the 90% interval score.
+- 2026-12-24 config/governance/bad_snapshots.json: the owner lists a bad sealed snapshot there and ingest builds on the one before it. Without it a bad snapshot could never be recovered from, because nothing sealed is overwritten or deleted.
+- 2026-12-24 Diagnostics report power at the live checkpoints: every forecaster frozen on the 1,000 sessions before and left alone for 250, scored by the live scorer's rules against its live reference, Holm over 14. It assumes the research edge is real and full size, so it is an upper guess.
 
 ## Approved diagnostics P01-P07 (owner, 2026-12-22)
 

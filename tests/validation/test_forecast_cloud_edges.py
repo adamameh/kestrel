@@ -132,11 +132,11 @@ def test_both_jobs_stop_exactly_at_the_lock(
 
     restore(c, sent)
     c.at(day, 60 + 1 / 60)
-    assert c.run("govern") == 0
+    assert c.run("govern") == 1
     assert c.queue == []  # refused, not kept
     assert sum(b["data_session"] == str(day) for b in c.of("batch")) == 0
     assert [(m["data_session"], m["reason"]) for m in c.of("missed")] == [(str(day), "late")]
-    assert h.alerts(capsys) == ["missed"]
+    assert h.alerts(capsys) == ["forecast_rejected", "missed"]
 
 
 @pytest.mark.slow
@@ -166,12 +166,12 @@ def test_the_clock_change_moves_the_lock(
     assert len(c.queue) == 2
     capsys.readouterr()
     c.clock.set(datetime(2027, 3, 15, 21, 0, 1, tzinfo=UTC))  # in time by winter's clock
-    assert c.run("govern") == 0
+    assert c.run("govern") == 1
     assert [(m["data_session"], m["reason"]) for m in c.of("missed")] == [(str(after_), "late")]
     cutoffs = {b["data_session"]: b["data_cutoff"] for b in c.of("batch")}
     assert cutoffs[str(before)] == "2027-03-12T21:00:00Z"
     assert str(after_) not in cutoffs
-    assert h.alerts(capsys) == ["missed"]
+    assert h.alerts(capsys) == ["forecast_rejected", "missed"]
 
 
 # ------------------------------------------------------------------ cannot be read: fail closed
@@ -192,10 +192,10 @@ def test_a_kill_switch_that_becomes_unreadable_mid_drain_refuses_the_rest(
     monkeypatch.setattr(c.ledger, "create", create)
     capsys.readouterr()
     c.at(D2, 33)
-    assert c.run("govern") == 0
+    assert c.run("govern") == 1
     assert len(c.of("batch")) == 1
     assert c.queue == []
-    assert h.alerts(capsys) == ["halted"]
+    assert h.alerts(capsys) == ["halted", "forecast_rejected"]
 
 
 def test_an_unreadable_kill_switch_means_nothing_is_done_or_sent(
@@ -210,9 +210,9 @@ def test_an_unreadable_kill_switch_means_nothing_is_done_or_sent(
     assert c.run("forecast") == 0
     assert c.queue == queued  # nothing more was sent
     c.at(D2, 33)
-    assert c.run("govern") == 0
+    assert c.run("govern") == 1
     assert (c.queue, c.of("batch")) == ([], [])
-    assert h.alerts(capsys) == ["halted"]
+    assert h.alerts(capsys) == ["halted", "forecast_rejected"]
     steps(c, D2, (63, "govern"), (69, "digest"))
     assert c.posts == []
 
