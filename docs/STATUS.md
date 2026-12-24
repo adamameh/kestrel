@@ -50,7 +50,7 @@ frozen by the owner 2026-12-22; local rehearsal passed 2026-12-23 (not counted).
 - 5A.3 LLM analysts (after baselines run; owner approves cost); "why it moved" explainer;
   news sentiment later
 - Diagnostics phase (F56): P01-P06 built as reports, none a gate ([DECISIONS.md](DECISIONS.md)); not
-  yet run on real data. P07 comes with universe Stage 1
+  yet run on real data. P06 stays off the forward lane (owner; revisit late January 2027). P07 comes with universe Stage 1
 - **5B blockers**, built 2026-12-23, owner steps left (RUNBOOK): F03 run the one-time copy, then
   decide on the audit-head grant; F60 apply the alert (1 to add), then its live test
 - 5B prerequisites: F08 tamper-proof budgets, F57 coordinator's own service account
