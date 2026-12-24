@@ -33,6 +33,7 @@ from kestrel_ingest.alpaca_http import ReadOnlyAlpacaClient
 from kestrel_ingest.credentials import load_data_credentials
 from kestrel_ingest.downloader import run_download
 from kestrel_lake.forward import FORWARD_ROOT, load_forward_policy
+from kestrel_lake.schemas import FORWARD_FEED
 from kestrel_models import DailySeries
 from kestrel_validation.chain_store import CheckpointAnchor
 from kestrel_validation.forecast_daily import data_ready_at, run_daily
@@ -148,7 +149,7 @@ def cmd_run(*, download: bool) -> int:
         last = today if s is not None and now >= data_ready_at(s) else today - timedelta(days=1)
         if download and last >= first:
             run_download(client, FORWARD_ROOT, symbols=list(SYMBOLS), start=first, end=last,
-                         feed="sip", now=CLOCK.now)  # fmt: skip
+                         feed=FORWARD_FEED, now=CLOCK.now)  # fmt: skip
         ledger = _ledger(calendar)
         rep = run_daily(
             ledger=ledger, calendar=calendar, inputs=ForwardInputs().history,

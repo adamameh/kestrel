@@ -54,6 +54,7 @@ from kestrel_ingest.alpaca_http import ReadOnlyAlpacaClient
 from kestrel_ingest.credentials import load_data_credentials
 from kestrel_ingest.downloader import run_download
 from kestrel_lake.forward import FORWARD_ROOT, load_forward_policy
+from kestrel_lake.schemas import FORWARD_FEED
 from kestrel_lake.snapshot import (
     SnapshotObjects,
     fetch_snapshot,
@@ -172,7 +173,7 @@ def cmd_ingest(cfg: CloudConfig) -> int:
         if before is not None:
             fetch_snapshot(objects, before, FORWARD_ROOT)
         run_download(client, FORWARD_ROOT, symbols=list(SYMBOLS), start=first, end=today,
-                     feed="sip", now=CLOCK.now)  # fmt: skip
+                     feed=FORWARD_FEED, now=CLOCK.now)  # fmt: skip
         cal = calendar_snapshot(first, ahead, fetch_sessions(client, first, ahead))
     data = ForwardInputs(FORWARD_ROOT)
     faults = {x: f for x in SYMBOLS if (f := data.fault(x, today)) is not None}

@@ -11,7 +11,11 @@ from typing import Final
 
 import pyarrow as pa
 
-__all__ = ["ACTION_SCHEMA", "SESSION_SCHEMA", "LakeError"]
+__all__ = ["ACTION_SCHEMA", "FORWARD_FEED", "SESSION_SCHEMA", "LakeError"]
+
+
+# The one feed of the forecasts, live and research. Never a fallback to another one.
+FORWARD_FEED: Final = "sip"
 
 
 class LakeError(RuntimeError):
