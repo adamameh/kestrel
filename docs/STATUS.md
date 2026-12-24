@@ -30,8 +30,8 @@ frozen by the owner 2026-12-22; local rehearsal passed 2026-12-23 (not counted).
   Step 9: apply 0 added, 4 changed, 0 destroyed. F43 closed.
 - **Next:** check the first scheduled runs on 2026-12-24. Step 10 (Slack digest) is pending until a
   scoreboard exists and the owner approves the dry-run post.
-- The owner runs every cloud command. Work in the worktree `.claude/worktrees/5a2b`; the branch is on
-  GitHub (the owner pushes), not yet merged to main.
+- The owner runs every cloud command. Work in the worktree `.claude/worktrees/5a2b`; 5A.2b was
+  merged to main at `f1f9e19` (2026-12-23).
 
 ## Done
 - 0 scaffold, CI, secret scanning, paper mode assertion
@@ -149,4 +149,5 @@ the two (alpha per test 0.00036, 0.00107 and 0.00214).
   IBKR contract (no code): `docs/BROKER_IBKR.md`.
 - Code: `packages/kestrel_{core,agents,gcp,alerts,lake,models,validation}`, `services/`,
   `scripts/`, `infra/`. Owner-set thresholds: `config/governance/`.
-- Tests: `uv run pytest -m "not slow" -q` (under a minute); full suite about 14 minutes.
+- Tests: `uv run pytest -m "not slow" -q` (about 3 minutes in one process; CI runs it as two);
+  full suite about 20 minutes, on main, nightly and before each commit.

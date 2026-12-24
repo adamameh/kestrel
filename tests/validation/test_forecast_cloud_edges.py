@@ -43,6 +43,7 @@ def _close(cloud: h.Cloud, *days: date) -> None:
 
 
 # ------------------------------------------------------------------ closures
+@pytest.mark.slow
 def test_a_closure_after_a_holiday_weekend_is_voided_on_the_next_open_day(
     c: h.Cloud, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -58,6 +59,7 @@ def test_a_closure_after_a_holiday_weekend_is_voided_on_the_next_open_day(
     assert h.alerts(capsys) == ["void"]
 
 
+@pytest.mark.slow
 def test_two_closed_days_in_a_row_void_only_the_one_with_forecasts(
     c: h.Cloud, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -74,6 +76,7 @@ def test_two_closed_days_in_a_row_void_only_the_one_with_forecasts(
     assert h.alerts(capsys) == ["void"]
 
 
+@pytest.mark.slow
 def test_a_closure_during_a_global_halt_is_voided_once_it_is_lifted(
     c: h.Cloud, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -92,6 +95,7 @@ def test_a_closure_during_a_global_halt_is_voided_once_it_is_lifted(
     assert str(D4) not in {r["session"] for r in c.of("resolution")}
 
 
+@pytest.mark.slow
 def test_a_session_whose_data_never_arrived_is_not_voided(c: h.Cloud) -> None:
     """It had a session by every calendar: forecasts for it wait, they are not thrown out."""
     after(c, 3)
@@ -106,6 +110,7 @@ def test_a_session_whose_data_never_arrived_is_not_voided(c: h.Cloud) -> None:
 
 # ------------------------------------------------------------------ the lock, to the second
 @pytest.mark.parametrize("day", [D2, D4], ids=["regular close", "early close"])
+@pytest.mark.slow
 def test_both_jobs_stop_exactly_at_the_lock(
     c: h.Cloud, capsys: pytest.CaptureFixture[str], day: date
 ) -> None:
@@ -133,6 +138,7 @@ def test_both_jobs_stop_exactly_at_the_lock(
     assert h.alerts(capsys) == ["missed"]
 
 
+@pytest.mark.slow
 def test_the_clock_change_moves_the_lock(
     c: h.Cloud, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -351,6 +357,7 @@ def test_a_failing_ingest_never_prints_the_alpaca_secret(
 
 
 # ------------------------------------------------------------------ nothing after the close
+@pytest.mark.slow
 def test_later_sessions_in_the_snapshot_do_not_change_a_forecast(
     c: h.Cloud, tmp_path: Path
 ) -> None:
@@ -384,6 +391,7 @@ def test_later_sessions_in_the_snapshot_do_not_change_a_forecast(
     assert len(c.of("batch")) == 2
 
 
+@pytest.mark.slow
 def test_bars_after_the_close_do_not_change_a_forecast(c: h.Cloud) -> None:
     """The control (prices moved from 15:00) shows a price that was used would be noticed."""
     after(c, 1)

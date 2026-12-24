@@ -187,6 +187,7 @@ def test_the_first_official_days(c: Cloud, capsys: pytest.CaptureFixture[str]) -
     assert alerts(capsys) == []
 
 
+@pytest.mark.slow
 def test_an_unreadable_queue_alerts_and_the_missed_day_is_still_recorded(
     c: Cloud, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -266,6 +267,7 @@ def test_a_halt_stops_forecasts_records_the_day_and_alerts(
     assert len(c.of("missed")) == 1
 
 
+@pytest.mark.slow
 def test_forecasting_halt_keeps_scoring_but_global_does_not(c: Cloud) -> None:
     c.run("init")
     for d in (D1, D2, D3):
@@ -301,6 +303,7 @@ def test_a_missing_switch_is_a_halt(c: Cloud, flags: dict[str, bool]) -> None:
     assert (c.queue, c.of("batch")) == ([], [])
 
 
+@pytest.mark.slow
 def test_no_data_is_retried_until_the_lock_then_missed(
     c: Cloud, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -342,6 +345,7 @@ def test_no_data_is_retried_until_the_lock_then_missed(
     assert len(c.of("batch")) == 2
 
 
+@pytest.mark.slow
 def test_a_dead_forecaster_is_recorded_as_late(c: Cloud) -> None:
     c.run("init")
     c.day(D1)
@@ -351,6 +355,7 @@ def test_a_dead_forecaster_is_recorded_as_late(c: Cloud) -> None:
     assert [m["reason"] for m in c.of("missed")] == ["late"]
 
 
+@pytest.mark.slow
 def test_the_forecaster_waits_for_governance_and_does_not_repeat_itself(c: Cloud) -> None:
     c.run("init")
     c.day(D1)
@@ -373,6 +378,7 @@ def test_the_forecaster_waits_for_governance_and_does_not_repeat_itself(c: Cloud
     assert c.queue == []
 
 
+@pytest.mark.slow
 def test_forged_forecasts_from_the_topic_are_refused(c: Cloud) -> None:
     c.run("init")
     c.day(D1)
@@ -403,6 +409,7 @@ def test_an_uninitialised_ledger_and_a_missing_calendar_alert(
     assert c.ledger.data == {}
 
 
+@pytest.mark.slow
 def test_a_crash_closes_the_ledger_until_the_owner_repairs_it(
     c: Cloud, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -479,6 +486,7 @@ def test_the_governance_job_opens_only_the_ledger_and_never_impersonates(
     assert c.asserted == [GOV]
 
 
+@pytest.mark.slow
 def test_the_documented_ways_to_start_the_governance_job_both_work() -> None:
     root = Path(job.__file__).resolve().parents[1]
     for how in (["scripts/governance_job.py"], ["-m", "scripts.governance_job"]):
@@ -518,6 +526,7 @@ def test_an_interrupted_init_can_be_finished_and_nothing_starts_before(
     assert c.run("init") == 2
 
 
+@pytest.mark.slow
 def test_a_message_with_an_impossible_date_is_refused_and_the_rest_go_on(
     c: Cloud, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -538,6 +547,7 @@ def test_a_message_with_an_impossible_date_is_refused_and_the_rest_go_on(
     assert alerts(capsys) == []
 
 
+@pytest.mark.slow
 def test_a_scoring_error_costs_neither_the_forecasts_nor_the_missed_record(
     c: Cloud, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -565,6 +575,7 @@ def test_a_scoring_error_costs_neither_the_forecasts_nor_the_missed_record(
     assert f"state/{D2}/closed.json" in c.forward.data
 
 
+@pytest.mark.slow
 def test_a_missed_day_recorded_by_a_run_that_died_is_still_reported(
     c: Cloud, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -589,6 +600,7 @@ def test_a_missed_day_recorded_by_a_run_that_died_is_still_reported(
     assert alerts(capsys) == ["missed"]
 
 
+@pytest.mark.slow
 def test_a_halt_longer_than_two_weeks_is_still_recorded_every_day(c: Cloud) -> None:
     c.run("init")
     c.day(D1)
@@ -604,6 +616,7 @@ def test_a_halt_longer_than_two_weeks_is_still_recorded_every_day(c: Cloud) -> N
         (str(d), "halted") for d in days]  # fmt: skip
 
 
+@pytest.mark.slow
 def test_data_sealed_fifty_minutes_after_the_close_still_makes_the_lock(c: Cloud) -> None:
     c.run("init")
     c.day(D1)
@@ -631,6 +644,7 @@ def _bars_except(*gone: date) -> Callable[[date], bool]:
     return lambda d: d.weekday() < 5 and d not in gone
 
 
+@pytest.mark.slow
 def test_an_unexpected_closure_voids_the_day_for_everyone_and_is_not_a_missed_day(
     c: Cloud, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -659,6 +673,7 @@ def test_an_unexpected_closure_voids_the_day_for_everyone_and_is_not_a_missed_da
     assert alerts(capsys) == []
 
 
+@pytest.mark.slow
 def test_a_day_without_its_own_calendar_waits_and_is_reported_the_same_day(
     c: Cloud, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -692,6 +707,7 @@ def test_a_global_halt_still_stores_the_calendar_but_pulls_no_market_data(c: Clo
     assert f"snapshots/{D2}.json" not in c.forward.data
 
 
+@pytest.mark.slow
 def test_a_void_cannot_be_asked_for_through_the_queue(c: Cloud) -> None:
     c.run("init")
     c.day(D1)

@@ -29,7 +29,15 @@ jobs:
         run: uv run mypy
       - name: Pytest (fast; branches other than main)
         if: github.event_name == 'push' && github.ref != 'refs/heads/main'
-        run: uv run pytest -m "not slow" -q
+        # Two processes, complementary by construction; either one failing fails the step.
+        run: |
+          uv run pytest -m "not slow" -q -p no:cacheprovider tests/validation/test_forecast_*.py &
+          forecast=$!
+          rest=0
+          uv run pytest -m "not slow" -q -p no:cacheprovider \
+            --ignore-glob='*/validation/test_forecast_*.py' || rest=$?
+          wait "$forecast"
+          exit "$rest"
       - name: Pytest (full; main and nightly)
         if: github.event_name == 'schedule' || github.ref == 'refs/heads/main'
         run: uv run pytest -q
