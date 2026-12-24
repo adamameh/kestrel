@@ -190,6 +190,8 @@ messages on Pub/Sub; the governance job's `drain` runs them (below).
 - From the main checkout, read-only, pre-holdout data, no trial spent:
   `uv run python -m kestrel_validation.references` (buy-and-hold and 50/200 crossover, before costs;
   `--start`, `--end`) and `uv run python -m kestrel_validation.band_touch`.
+  `uv run python -m kestrel_validation.loss_diagnostics` gives per-day QLIKE, power, bias, ageing and the
+  decay limits (docs/FORECAST_RULES.md); `--recorded` uses the committed reports only.
 
 ### Sealed holdout
 - Every lake date on or after `holdout_start` in `config/governance/holdout.json` (2025-06-18, frozen) is sealed. Research readers raise or clip, and `run_trial` refuses bars dated there. Only the promotion job (4D) reads it, once per candidate, through `kestrel_validation.promotion.open_holdout`.
