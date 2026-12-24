@@ -244,8 +244,11 @@ def test_a_corrupt_stored_object_stops_the_job_and_alerts(
             capsys.readouterr()
             c.at(D2, 26)
             assert c.run(cmd) == 1, (name, cmd)
-            assert h.alerts(capsys) == ["job_failed"], (name, cmd)
-            assert (c.ledger.data, set(c.forward.data), c.queue) == (good.ledger, keys, [])
+            own = (name, cmd) == (data_file, "govern")  # named, and kept as the day's reason
+            assert h.alerts(capsys) == ["bad_snapshot" if own else "job_failed"], (name, cmd)
+            new = {f"state/{D2}/stopped.json", f"state/{D2}/alerted-bad_snapshot.json"}
+            assert set(c.forward.data) == keys | (new if own else set())
+            assert (c.ledger.data, c.queue) == (good.ledger, [])
 
 
 def test_a_corrupt_stored_calendar_decides_nothing(

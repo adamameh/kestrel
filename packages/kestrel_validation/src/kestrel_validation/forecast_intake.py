@@ -9,7 +9,7 @@ an edit and is refused. A data or ledger error raises, so the message stays queu
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from typing import Annotated, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
@@ -18,7 +18,8 @@ from kestrel_models.forecaster import FrozenForecaster
 from kestrel_validation.forecast_ledger import Batch, ForecastLedger, ForecastRefused
 from kestrel_validation.submissions import Outcome
 
-__all__ = ["BatchMessage", "VersionMessage", "decide_forecast", "decide_unless_halted"]
+__all__ = ["BatchMessage", "VersionMessage", "decide_forecast", "decide_unless_halted", "sender",
+           "shown"]  # fmt: skip
 
 MAX_BYTES: Final = 200_000
 _FROZEN = ConfigDict(frozen=True, extra="forbid")
@@ -47,6 +48,23 @@ ACTOR: Final = "forecast-drain"
 HALTED: Final = "forecasting is halted"
 
 
+def shown(why: str) -> str:
+    """A refusal's reason without the part that may quote a computed number."""
+    return why.split("cannot forecast", maxsplit=1)[0].strip()
+
+
+def sender(raw: bytes, known: Collection[str]) -> tuple[str, str]:
+    """(forecaster, data session) a message claims, for a log line. Anything but a
+    registered name is untrusted text and is not repeated."""
+    try:
+        body = _MESSAGE.validate_json(raw).body
+    except ValidationError:
+        body = None
+    if isinstance(body, Batch) and body.forecaster_id in known:
+        return body.forecaster_id, body.data_session.isoformat()
+    return "unknown sender", ""
+
+
 def decide_unless_halted(
     raw: bytes, ledger: ForecastLedger, halted: Callable[[], bool]
 ) -> tuple[Outcome, str]:
@@ -71,7 +89,11 @@ def decide_forecast(raw: bytes, ledger: ForecastLedger) -> tuple[Outcome, str]:
         ledger.audit_refusal(actor, why, len(raw))
         return Outcome.REFUSED, why
     body = msg.body.model_dump(mode="json")
-    if any(e.kind == msg.kind and e.body == body for e in ledger.entries()):
+
+    def held() -> bool:
+        return any(e.kind == msg.kind and e.body == body for e in ledger.entries())
+
+    if held():
         return Outcome.DUPLICATE, msg.kind
     who = f"submitted:{msg.actor}"
     try:
@@ -80,5 +102,7 @@ def decide_forecast(raw: bytes, ledger: ForecastLedger) -> tuple[Outcome, str]:
         else:
             ledger.submit(actor=who, batch=msg.body)
     except ForecastRefused as exc:
+        if held():  # an overlapping run recorded this very message first
+            return Outcome.DUPLICATE, msg.kind
         return Outcome.REFUSED, str(exc)
     return Outcome.RECORDED, msg.kind

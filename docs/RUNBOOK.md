@@ -497,6 +497,19 @@ export KESTREL_MODE=paper KESTREL_GCP_PROJECT_ID=$P
     image brings the known govern FAIL back; the daily jobs do not use audit-head.
 - **Roll back**: the previous digest in tfvars; plan, apply. Never clear the digest: that plans to
   delete the jobs, and deletion protection stops it halfway.
+- **Hard stops** (each stops before a forecast is locked, emails, and is the reason of the missed entry):
+  `wrong_feed` or `incomplete_data` (`bad_snapshot`, `bad_data` emails), `settings_mismatch`,
+  `out_of_range`, `rejected`, `chain_broken`. The reason waits in `state/<day>/stopped.json`. With a broken
+  chain nothing can be entered: repair it first, and the next govern run records the miss.
+  A sealed snapshot is never replaced; if one is bad, ingest also stops until you decide.
+- **The govern log line**: `pass complete: accepted N, rejected N, missed N, scored N, chain ok`.
+  `idle, chain not read` is normal outside the window. Every rejection is a WARNING with its reason.
+- **Settings mismatch**: a setting in code or config differs from the reviewed
+  `config/governance/forecast_settings.json`. Find out which change did it. Edit the file only as an
+  owner decision, in the same commit as that change.
+- **Image order**: deploy B1, then B2 (docs/DECISIONS.md, 2026-12-24). After B2 has run, roll back to B1
+  at most: older images cannot read its records and would call the ledger broken. Change images only
+  outside the window from the close to 60 minutes after it, so no forecast is waiting in the queue.
 - **Look at the ledger yourself**: `uv run python -m scripts.ledger_check` (`--day YYYY-MM-DD` for another
   session). Read-only, your own login. Prints chain status, entry count, accepted, missed and rejected
   with the reason; never values or scores.

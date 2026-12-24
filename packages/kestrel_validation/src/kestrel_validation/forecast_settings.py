@@ -19,21 +19,21 @@ import hashlib
 import json
 from datetime import date
 from pathlib import Path
-from typing import Final
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from kestrel_lake.schemas import FORWARD_FEED, SIP_LAG
-from kestrel_models.base import P_MAX, P_MIN, DailySeries, FitError, library_versions
+from kestrel_models.base import P_MAX, P_MIN, FitError, library_versions
 from kestrel_models.daily import MIN_COVERAGE, STEP
 from kestrel_models.forecaster import BANDS, Target
 from kestrel_validation.forecast_daily import READY_AFTER
 from kestrel_validation.forecast_freeze import load_cuts, load_forecasters
 from kestrel_validation.forecast_ledger import load_alpha_plan
+from kestrel_validation.forecast_limits import LIMITS, Limits
 from kestrel_validation.forecast_scorer import BASELINE
 from kestrel_validation.ladder import SYMBOLS
 
-__all__ = ["WRITE_NEW_FORMAT", "ForecastSettings", "Limits", "SettingsMismatch",
+__all__ = ["WRITE_NEW_FORMAT", "ForecastSettings", "SettingsMismatch",
            "check_settings", "recorded_settings", "settings_in_use"]  # fmt: skip
 
 WRITE_NEW_FORMAT: bool = True
@@ -42,33 +42,6 @@ _FROZEN = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
 
 class SettingsMismatch(RuntimeError):  # noqa: N818 - a refusal to run
     """The code does not run with the reviewed settings."""
-
-
-class Limits(BaseModel):
-    """Wide on purpose: only a unit or price error leaves them, never a market move."""
-
-    model_config = _FROZEN
-    max_abs_return: float = 50.0  # percent, one session
-    min_variance: float = 1e-3  # percent squared: a session with 0.03% volatility
-    max_variance: float = 2500.0  # percent squared: 50%
-
-    def problem(self, s: DailySeries) -> str | None:
-        """Which session breaks a limit. Never the value: the text may reach a log."""
-        for d, r, v in zip(s.days, s.ret, s.rv, strict=True):
-            if not abs(r) <= self.max_abs_return:
-                return f"{s.symbol} {d}: return out of range"
-            if not self.min_variance <= v <= self.max_variance:
-                return f"{s.symbol} {d}: realized variance out of range"
-        return None
-
-    def forecast_problem(self, symbol: str, values: dict[Target, float]) -> str | None:
-        v = values.get("rv")
-        if v is not None and not self.min_variance <= v <= self.max_variance:
-            return f"{symbol}: variance forecast out of range"
-        return None
-
-
-LIMITS: Final = Limits()
 
 
 class ForecastSettings(BaseModel):

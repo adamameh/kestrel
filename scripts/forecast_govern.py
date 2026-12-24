@@ -96,15 +96,31 @@ def _ledger(
         audit=audit, calendar=calendar, inputs=inputs, fault=fault, plan=load_alpha_plan(),
         vol_cut=load_cuts(fc.CONFIG),
         approved={f.version for f in load_forecasters(fc.CONFIG)}.__contains__,
-        calendar_on=on, settings_hash=forecast_settings.recorded_settings(fc.CONFIG).sha256,
+        calendar_on=on, settings_hash=_own_settings(),
         require_settings=forecast_settings.WRITE_NEW_FORMAT,
     )  # fmt: skip
 
 
+def _own_settings() -> str | None:
+    """None if the reviewed file is unusable: then every new forecast is refused."""
+    try:
+        return forecast_settings.recorded_settings(fc.CONFIG).sha256
+    except forecast_settings.SettingsMismatch:
+        return None
+
+
+def _blocked() -> str | None:
+    """Governance goes on under a mismatch, only to refuse and to record the miss."""
+    try:
+        fc.new_settings_hash()
+    except forecast_settings.SettingsMismatch as exc:
+        return str(exc)
+    return None
+
+
 def _govern(cfg: fc.CloudConfig, opened: Stores) -> int:
-    fc.new_settings_hash()
     with tempfile.TemporaryDirectory() as tmp:
-        rc = govern_pass(Governance(
+        out = govern_pass(Governance(
             objects=fc.forward_objects(cfg),
             ledger=lambda cal, on, inputs, fault: _ledger(opened, cal, on, inputs, fault),
             switches=fc.switches(cfg),
@@ -113,10 +129,11 @@ def _govern(cfg: fc.CloudConfig, opened: Stores) -> int:
             lock_minutes=load_alpha_plan().lock_minutes, exclusions=load_exclusions(),
             expected=frozenset(f.version for f in load_forecasters(fc.CONFIG)),
             render=lambda led, rep, now: "\n".join(digest_lines(led, rep, now, counted=True)),
-            alert=fc.alert, workdir=Path(tmp),
+            alert=fc.alert, warn=fc.warn, workdir=Path(tmp), blocked=_blocked(),
         ))  # fmt: skip
-    fc.info("govern_ran", "pass complete" if rc == 0 else "pass needs attention")
-    return rc
+    word = "pass complete" if out.rc == 0 else "pass needs attention"
+    fc.info("govern_ran", f"{word}: {out.line()}")
+    return out.rc
 
 
 class _NoCalendar:

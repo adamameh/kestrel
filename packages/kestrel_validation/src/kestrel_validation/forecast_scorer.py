@@ -35,6 +35,7 @@ from kestrel_validation.forecast_ledger import (
     Outcome,
     Resolution,
 )
+from kestrel_validation.forecast_limits import LIMITS
 from kestrel_validation.forecast_stats import (
     TestResult,
     brier,
@@ -85,6 +86,9 @@ def resolve_due(
             continue
         try:
             hist = {sym: inputs(sym, day, ledger.excluded(sym)) for sym in sorted(want[day])}
+            wrong = [p for h in hist.values() if (p := LIMITS.problem(h)) is not None]
+            if wrong:
+                raise FitError(wrong[0])  # an outcome is permanent: never a unit error
         except (FitError, OSError, ValueError, RuntimeError) as exc:
             pending[day] = f"{type(exc).__name__}: {exc}"[:200]
             continue

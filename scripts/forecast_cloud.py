@@ -113,6 +113,10 @@ def info(event: str, message: str) -> None:
     _log({"severity": "INFO", "kestrel_event": event, "message": scrub(message)[:2000]})
 
 
+def warn(event: str, message: str) -> None:
+    _log({"severity": "WARNING", "kestrel_event": event, "message": scrub(message)[:500]})
+
+
 # ------------------------------------------------------------------ cloud wiring (faked in tests)
 def _assert_runs_as(email: str) -> None:
     assert_identity(credentials_for(None), email)
@@ -195,6 +199,10 @@ def cmd_ingest(cfg: CloudConfig) -> int:
     m = publish_snapshot(objects, FORWARD_ROOT, today, cal, CLOCK.now(),
                          name_feed=forecast_settings.WRITE_NEW_FORMAT)  # fmt: skip
     info("ingest", f"snapshot {m.session} {m.attempt}: {len(m.files)} files")
+    if faults:
+        alert("bad_data", f"{today} sealed after the lock with faults, nobody can forecast "
+                          f"from it: {faults}")  # fmt: skip
+        return 1
     return 0
 
 

@@ -30,7 +30,7 @@ from kestrel_core.market_calendar import (
     SessionSpec,
     StaticCalendarSource,
 )
-from kestrel_lake.schemas import FORWARD_FEED, LakeError
+from kestrel_lake.schemas import FORWARD_FEED, LakeError, WrongFeed
 
 __all__ = [
     "KnownCalendar",
@@ -178,9 +178,9 @@ def _require_feed(what: str, lake_manifest: bytes | None) -> None:
     try:
         feed = None if lake_manifest is None else json.loads(lake_manifest)["feed"]
     except (ValueError, KeyError, TypeError) as exc:
-        raise LakeError(f"{what}: {LAKE_MANIFEST} does not name a feed") from exc
+        raise WrongFeed(f"{what}: {LAKE_MANIFEST} does not name a feed") from exc
     if feed != FORWARD_FEED:
-        raise LakeError(f"{what}: feed is {feed!r}, not {FORWARD_FEED!r}")
+        raise WrongFeed(f"{what}: feed is {feed!r}, not {FORWARD_FEED!r}")
 
 
 def publish_snapshot(  # noqa: PLR0913 - one call seals one snapshot
@@ -224,7 +224,7 @@ def fetch_snapshot(objects: SnapshotObjects, m: SnapshotManifest, dest: Path) ->
         if parts.is_absolute() or ".." in parts.parts or "\\" in rel:
             raise LakeError(f"unsafe path in snapshot manifest: {rel!r}")
     if m.feed is not None and m.feed != FORWARD_FEED:
-        raise LakeError(f"snapshot {m.session}: feed is {m.feed!r}, not {FORWARD_FEED!r}")
+        raise WrongFeed(f"snapshot {m.session}: feed is {m.feed!r}, not {FORWARD_FEED!r}")
     inner = objects.read(_file_name(m.session, m.attempt, LAKE_MANIFEST))
     if inner is None or hashlib.sha256(inner).hexdigest() != m.files.get(LAKE_MANIFEST):
         raise LakeError(f"snapshot {m.session}: {LAKE_MANIFEST} is missing or changed")

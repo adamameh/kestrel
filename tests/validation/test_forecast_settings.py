@@ -17,6 +17,7 @@ from kestrel_models import DailySeries
 from kestrel_validation import forecast_settings as fs
 from kestrel_validation.forecast_freeze import load_forecasters
 from kestrel_validation.forecast_ledger import Batch, ForecastRefused
+from kestrel_validation.forecast_limits import LIMITS
 
 CONFIG = ROOT / "config"
 FIRST = load_forward_policy().forward_start
@@ -64,7 +65,7 @@ def test_a_missing_or_unreadable_file_stops_the_run(tmp_path: Path) -> None:
 
 def test_limits_catch_a_unit_error_and_name_no_value() -> None:
     def problem(ret: float, rv: float) -> str | None:
-        return fs.LIMITS.problem(DailySeries("QQQ", (date(2030, 1, 2),), (ret,), (rv,)))
+        return LIMITS.problem(DailySeries("QQQ", (date(2030, 1, 2),), (ret,), (rv,)))
 
     assert problem(-12.0, 150.0) is None  # a crash is not an error
     assert problem(0.0, 0.02) is None  # nor is a very quiet day
@@ -72,8 +73,8 @@ def test_limits_catch_a_unit_error_and_name_no_value() -> None:
         text = problem(ret, rv)
         assert text is not None
         assert str(rv) not in text
-    assert fs.LIMITS.forecast_problem("QQQ", {"rv": 0.0001}) is not None
-    assert fs.LIMITS.forecast_problem("QQQ", {"rv": 1.0, "up": 0.5}) is None
+    assert LIMITS.forecast_problem("QQQ", {"rv": 0.0001}) is not None
+    assert LIMITS.forecast_problem("QQQ", {"rv": 1.0, "up": 0.5}) is None
 
 
 def _due() -> tuple[World, Batch]:

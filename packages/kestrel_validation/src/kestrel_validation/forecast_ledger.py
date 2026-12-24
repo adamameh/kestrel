@@ -48,6 +48,7 @@ from kestrel_lake.holdout import load_policy
 from kestrel_models.base import DailySeries, FitError
 from kestrel_models.forecaster import FrozenForecaster, Target
 from kestrel_validation.chain_store import HeadAnchor, ObjectChainStore, Objects
+from kestrel_validation.forecast_limits import LIMITS
 
 __all__ = [
     "REFERENCES",
@@ -554,10 +555,16 @@ class ForecastLedger:
             raise ForecastRefused("this version already forecast that session")
         if set(b.values) != set(f.fits) or any(set(v) != set(f.targets) for v in b.values.values()):
             raise ForecastRefused("a batch must cover every registered symbol and target")
+        self._check_values(cur, f, b)
+
+    def _check_values(self, cur: Sequence[ForecastEntry], f: FrozenForecaster, b: Batch) -> None:
         for sym, claimed in b.inputs_hash.items():
             series = self._inputs(sym, b.data_session, _excluded(cur).get(sym, ()))
             if series.data_hash() != claimed:
                 raise ForecastRefused(f"{sym}: inputs_hash differs from governance's inputs")
+            wrong = LIMITS.problem(series) or LIMITS.forecast_problem(sym, b.values[sym])
+            if wrong is not None:
+                raise ForecastRefused(f"out of range: {wrong}")
             # The numbers must be the registered model's own. Anything else is another,
             # uncounted forecaster (or a sabotaged baseline) under a registered name.
             try:

@@ -36,6 +36,7 @@ from kestrel_validation.forecast_ledger import (
     MissedReason,
     session_after,
 )
+from kestrel_validation.forecast_limits import LIMITS
 from kestrel_validation.forecast_scorer import record_checkpoints, resolve_due
 from kestrel_validation.submissions import Outcome
 
@@ -236,6 +237,9 @@ def issue(  # noqa: PLR0913 - keyword-only wiring
             for sym in f.fits:
                 if sym not in cache:
                     cache[sym] = inputs(sym, session.day, state.excluded.get(sym, frozenset()))
+                    wrong = LIMITS.problem(cache[sym])
+                    if wrong is not None:
+                        raise FitError(wrong)
         except (FitError, OSError, ValueError, RuntimeError) as exc:
             rep.problem = f"no forecasts, inputs unusable: {type(exc).__name__}: {exc}"[:300]
             return
@@ -257,11 +261,16 @@ def _send_one(  # noqa: PLR0913, PLR0917 - internal step of issue
     clock: Callable[[], datetime], s: Session, target: date, rep: DailyReport,
     settings_hash: str | None,
 ) -> None:  # fmt: skip
+    values = {k: f.forecast(cache[k]) for k in f.fits}
+    for k, v in values.items():
+        wrong = LIMITS.forecast_problem(k, v)
+        if wrong is not None:
+            raise FitError(wrong)
     batch = Batch(
         forecaster_id=f.forecaster_id, version=f.version, data_session=s.day,
         target_session=target, issued_at=clock(), data_cutoff=s.close_utc,
         inputs_hash={k: cache[k].data_hash() for k in f.fits},
-        values={k: f.forecast(cache[k]) for k in f.fits}, settings_hash=settings_hash,
+        values=values, settings_hash=settings_hash,
     )  # fmt: skip
     outcome, why = send(BatchMessage(actor=ACTOR, body=batch).model_dump_json().encode())
     if outcome is Outcome.REFUSED:
