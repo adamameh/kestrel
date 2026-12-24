@@ -108,9 +108,9 @@ def test_the_report_adds_up_to_the_backtest() -> None:
     w = World(3, 30, drift=0.0005)
     o = w.trial(window_spec(20, 30))
     with pytest.raises(ValueError, match="not of this spec"):
-        diagnose(window_spec(21, 30), o.result, o.returns, w.cal)
+        diagnose(window_spec(21, 30), o.result, o.returns, o.sessions, w.cal)
     before = reg.trial_count()
-    d = diagnose(window_spec(20, 30), o.result, o.returns, w.cal)
+    d = diagnose(window_spec(20, 30), o.result, o.returns, o.sessions, w.cal)
     assert reg.trial_count() == before  # a report is not a trial
     gain = float(o.result.ending_equity - o.result.starting_equity)
     assert sum(b["net_pnl"] for b in d["by_entry_time"]) == pytest.approx(gain)
@@ -119,6 +119,9 @@ def test_the_report_adds_up_to_the_backtest() -> None:
         float(o.result.ending_equity / o.result.starting_equity) - 1
     )
     assert json.loads(json.dumps(d, allow_nan=False)) == d
+    assert d["window"] == {"first_day": str(o.sessions[0]), "last_day": str(o.sessions[-1])}
+    with pytest.raises(ValueError, match="one session per return"):
+        diagnose(window_spec(20, 30), o.result, o.returns, o.sessions[1:], w.cal)
 
 
 def _uses(left: dict[str, object]) -> StrategySpec:
@@ -136,7 +139,9 @@ def test_a_volume_based_spec_is_flagged_and_still_allowed() -> None:
     register(reg)
     spec, w = _uses({"kind": "vwap_dist"}), World(3, 12, drift=0.0)
     o = w.trial(spec)
-    assert diagnose(spec, o.result, o.returns, w.cal)["not_live_comparable"] == ["vwap_dist"]
+    assert diagnose(spec, o.result, o.returns, o.sessions, w.cal)["not_live_comparable"] == [
+        "vwap_dist"
+    ]
 
 
 def test_every_indicator_that_reads_volume_is_on_the_list() -> None:

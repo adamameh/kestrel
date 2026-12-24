@@ -49,8 +49,8 @@ frozen by the owner 2026-12-22; local rehearsal passed 2026-12-23 (not counted).
 - 5A.1 macro data in parallel once terms confirmed, [DATA_SOURCES.md](DATA_SOURCES.md)
 - 5A.3 LLM analysts (after baselines run; owner approves cost); "why it moved" explainer;
   news sentiment later
-- Diagnostics phase (F56): P01-P06 built as reports, none a gate ([DECISIONS.md](DECISIONS.md)); not
-  yet run on real data. P06 stays off the forward lane (owner; revisit late January 2027). P07 comes with universe Stage 1
+- Diagnostics phase (F56): P01-P06 built as reports, none a gate ([DECISIONS.md](DECISIONS.md)); P04 and
+  P06 ran on real pre-holdout data 2026-12-23; P01-P03 and P05 run with the first real trial. P06 stays off the forward lane (owner; revisit late January 2027). P07 comes with universe Stage 1
 - **5B blockers**: F60 DONE 2026-12-23 (alert applied, live test passed). F03 copy done 2026-12-23
   (nothing to copy), governance's audit-head write access is removed in code, applied only
   with the next forecast image (RUNBOOK)

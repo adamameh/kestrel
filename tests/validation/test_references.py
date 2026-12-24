@@ -5,8 +5,9 @@ from __future__ import annotations
 import itertools
 import math
 import random
-from datetime import date, timedelta
+from datetime import date, time, timedelta
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 from tests.backtester.helpers import bar, et
@@ -14,10 +15,11 @@ from tests.validation.test_guards import VALIDATION
 
 from kestrel_core.adjust import ActionKind, CorporateAction
 from kestrel_core.bars import Bar
-from kestrel_core.market_calendar import Session
+from kestrel_core.market_calendar import Session, SessionSpec
 from kestrel_lake.holdout import load_policy
 from kestrel_models.base import FitError
 from kestrel_models.daily import daily_series
+from kestrel_validation import band_touch
 from kestrel_validation import references as ref
 from kestrel_validation.daily_prices import DayPrice, daily_prices
 from kestrel_validation.references import SLOW, crossover_positions, references
@@ -103,6 +105,25 @@ def test_the_command_refuses_the_holdout_before_reading_anything(
     sealed = load_policy().holdout_start
     assert ref.main(["--end", str(sealed)]) == 2
     assert "REFUSED" in capsys.readouterr().out
+
+
+def test_both_reports_ask_the_sealed_reader_for_nothing_after_the_last_open_day(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """P04 and P06 share this loader, so they end on the same day."""
+    asked: list[date] = []
+
+    def bars(_root: Path, _symbol: str, _start: date, end: date) -> list[Bar]:
+        asked.append(end)
+        raise LookupError
+
+    first = SessionSpec(day=date(2016, 1, 4), open=time(9, 30), close=time(16))
+    monkeypatch.setattr(ref, "read_sessions", lambda _root: [first])
+    monkeypatch.setattr(ref, "load_bars", bars)
+    assert vars(band_touch)["load_prices"] is ref.load_prices
+    with pytest.raises(LookupError):
+        ref.load_prices("QQQ")
+    assert asked == [date(2025, 6, 17)] == [load_policy().holdout_start - timedelta(days=1)]
 
 
 def _bars(days: list[date], px: float = 100.0) -> tuple[list[Bar], list[Session]]:

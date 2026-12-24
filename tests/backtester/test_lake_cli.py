@@ -134,7 +134,9 @@ def test_cli_refuses_unregistered_family(tmp_path: Path) -> None:
     assert not (tmp_path / "out").exists()
 
 
-def test_cli_runs_three_stress_levels_on_approved_costs(tmp_path: Path) -> None:
+def test_cli_runs_three_stress_levels_on_approved_costs(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     make_lake(tmp_path / "lake")
     assert _register() == 0
     assert _register() == EXIT_REFUSED  # families are registered once
@@ -148,6 +150,8 @@ def test_cli_runs_three_stress_levels_on_approved_costs(tmp_path: Path) -> None:
     report = json.loads((outs[0].parent / "diagnostics.json").read_text())
     assert [d["stress"] for d in report] == [1, 2, 3]
     assert "not gates" in report[0]["note"]
+    w = report[0]["window"]
+    assert f"window: {w['first_day']}..{w['last_day']}, " in capsys.readouterr().out
     one = json.loads(outs[0].read_text())
     assert set(one["stamp"]) == {"git_sha", "spec_hash", "config_hash", "data_hash"}
     assert len(one["stamp"]["git_sha"]) >= 40

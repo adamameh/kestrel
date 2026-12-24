@@ -9,7 +9,7 @@ from datetime import date, timedelta
 import pytest
 
 from kestrel_models.base import DailySeries
-from kestrel_validation.band_touch import BandTouch, band_touch, pooled
+from kestrel_validation.band_touch import BandTouch, band_touch, describe, pooled
 from kestrel_validation.daily_prices import DayPrice
 from kestrel_validation.forecast_scorer import outcome_of
 
@@ -69,6 +69,10 @@ def test_the_band_is_the_scored_one_and_uses_only_earlier_sessions() -> None:
         # A close outside the band must have touched it.
         assert b.touched - b.inside_after_touch == b.days - b.inside
         assert b.inside_after_touch > 0
+    # The printed window is the counted sessions: the 20 warm-up days are not in it.
+    for row in (one, wide, *pooled([one, wide])):
+        assert (row.first_day, row.last_day) == (ps[20].day, ps[-1].day)
+        assert f" {ps[20].day}..{ps[-1].day} days 70," in describe(row)
     # Two halves add up to the pooled row.
     both = pooled([one, wide, one, wide])
     assert [(b.band, b.days, b.touched) for b in both] == [
@@ -77,3 +81,4 @@ def test_the_band_is_the_scored_one_and_uses_only_earlier_sessions() -> None:
 
 def test_too_short_a_history_is_not_available_not_zero() -> None:
     assert [(b.days, b.inside_rate) for b in band_touch("X", _quiet(20))] == [(0, None)] * 2
+    assert " n/a days 0, closed inside n/a;" in describe(band_touch("X", _quiet(20))[0])

@@ -115,7 +115,9 @@ def _run(args: argparse.Namespace) -> int:
             f"trial seq {o.entry.seq} -> {out}"
         )
         print(f"    {headline(per_trade(res.trades))}")  # noqa: T201
-    report = [diagnose(spec, o.result, o.returns, calendar) for o in outcomes]
+    days = outcomes[0].sessions
+    print(f"window: {days[0]}..{days[-1]}, {len(days)} sessions")  # noqa: T201
+    report = [diagnose(spec, o.result, o.returns, o.sessions, calendar) for o in outcomes]
     (run_dir / "diagnostics.json").write_text(json.dumps(report, sort_keys=True, indent=1) + "\n")
     if spec.not_live_comparable:
         print(  # noqa: T201

@@ -22,7 +22,7 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any, Final
 
@@ -128,15 +128,19 @@ def diagnose(
     spec: StrategySpec,
     result: BacktestResult,
     returns: Sequence[float],
+    sessions: Sequence[date],
     calendar: MarketCalendar,
 ) -> dict[str, Any]:
-    """The JSON report of one run."""
+    """The JSON report of one run. ``sessions``: the day of each return."""
     if spec.spec_hash() != result.stamp.spec_hash:
         raise ValueError("this result is not of this spec")
+    if not sessions or len(sessions) != len(returns):
+        raise ValueError("one session per return is needed")
     return {
         "note": "Diagnostics only, not gates.",
         "strategy_id": result.strategy_id,
         "stress": result.stress,
+        "window": {"first_day": str(sessions[0]), "last_day": str(sessions[-1])},
         "stamp": result.stamp.as_json(),
         "not_live_comparable": list(spec.not_live_comparable),
         "per_trade": asdict(per_trade(result.trades)),
