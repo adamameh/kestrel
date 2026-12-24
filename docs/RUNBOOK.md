@@ -211,14 +211,14 @@ messages on Pub/Sub; the governance job's `drain` runs them (below).
   the owner reconciles the checkpoint. A crash between object create and checkpoint write
   causes exactly this.
 
-### One-time copy of the old checkpoints (F03, owner) - NOT YET RUN
-Until it has run, a trial or gate ledger that already has entries refuses every read and append.
-1. Grant kst-governance just in time (Phase 4E section below), wait a minute or two.
-2. `uv run python scripts/governance_job.py copy-heads` (dry run, writes nothing). `REFUSED` means the
-   old checkpoints and the chains disagree: stop and investigate.
-3. The same with `--apply`; expect "copied and verified". Then without it: "nothing left to copy".
-4. Verify both audit chains (Audit log section), then revoke the grant.
-The old objects in the audit-head bucket are not touched. Running it again is safe.
+### One-time copy of the old checkpoints (F03) - DONE 2026-12-23, never needed again
+Run by the owner (New York time): just-in-time grant on kst-governance only at 22:06, removed 22:15;
+the account then had no bindings at all. `governance_job.py copy-heads`, dry run and `--apply`: 0 trial
+entries, 0 gate entries, no old audit checkpoint, "nothing left to copy". No old checkpoint had ever
+been written: the audit-head bucket is empty.
+`audit_checkpoint.py` the same evening: `entries/` chain ok, 2 entries, head `63e7edf35885...`;
+`governance/` chain ok, 10 entries, head `3d25745c1308...`; "last checkpoint: none" for both, which is
+right until someone runs it with `--write`.
 
 ### Promotion gates (Phase 4D/4E)
 - Thresholds: `config/governance/gates.json`. Missing or invalid means every gate is
