@@ -497,6 +497,9 @@ export KESTREL_MODE=paper KESTREL_GCP_PROJECT_ID=$P
     image brings the known govern FAIL back; the daily jobs do not use audit-head.
 - **Roll back**: the previous digest in tfvars; plan, apply. Never clear the digest: that plans to
   delete the jobs, and deletion protection stops it halfway.
+- **Look at the ledger yourself**: `uv run python -m scripts.ledger_check` (`--day YYYY-MM-DD` for another
+  session). Read-only, your own login. Prints chain status, entry count, accepted, missed and rejected
+  with the reason; never values or scores.
 - **Checkpoint missing after a crash** (F47; every govern run fails): `forecast-verify` prints the
   sequence number and hash. Check that entry, then
   `run govern scripts.governance_job,forecast-repair,--seq,N,--hash,H`. It can only add the one
