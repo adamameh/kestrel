@@ -370,7 +370,7 @@ def run_ladder(  # noqa: PLR0913 - keyword-only settings
 
 
 # ------------------------------------------------------------------ real data
-def _session(s: SessionSpec) -> Session:
+def research_session(s: SessionSpec) -> Session:
     def utc(t: Any) -> datetime:
         return datetime.combine(s.day, t, tzinfo=EXCHANGE_TZ).astimezone(UTC)
 
@@ -380,7 +380,7 @@ def _session(s: SessionSpec) -> Session:
 def load_daily(symbol: str, root: Path = RESEARCH_LAKE) -> DailySeries:
     """Every pre-holdout session of ``symbol``, through the sealed reader."""
     last = load_policy().holdout_start - timedelta(days=1)
-    sessions = [_session(s) for s in sorted(read_sessions(root), key=lambda s: s.day)]
+    sessions = [research_session(s) for s in sorted(read_sessions(root), key=lambda s: s.day)]
     bars = load_bars(root, symbol, sessions[0].day, last)
     return daily_series(symbol, bars, load_actions(root, [symbol]), sessions)
 
