@@ -340,7 +340,7 @@ The holdout is closed: it ends 2026-12-18 (`holdout_end`). Data from 2026-12-21 
 lane and never becomes a holdout batch; the merge refuses a batch holding later rows.
 
 ## Phase 5A.2b: official forecast jobs (owner runs every step, in order)
-STATUS 2026-12-23: Part A (steps 1 to 6), the rehearsal and the smoke test (step 7) done by the owner; next is step 8 (live state in STATUS.md).
+STATUS 2026-12-23: steps 1 to 9 done by the owner, live since 19:10 New York; step 10 (Slack) is pending (live state in STATUS.md).
 Jobs: `kestrel-forecast-{ingest,govern,forecast,digest}`, every 10 minutes 13:00-17:59 New York.
 
 **Part A (steps 1-6) may run before the rehearsal passes** (owner, 2026-12-23): every schedule stays
@@ -423,13 +423,13 @@ export KESTREL_MODE=paper KESTREL_GCP_PROJECT_ID=$P
    - Run `govern` once only: it fails and emails the first time each day, then exits 0. The halt test
      logs nothing unless ingest sealed the day and it is still within 60 minutes of the close.
    - `kill_switch.py` needs `KESTREL_AUDIT_LOG_BUCKET=$P-kestrel-audit-log` to audit and to resume.
-8. **Start the ledger**, more than 60 minutes after the close (earlier, that day itself is recorded as
+8. **Start the ledger** (done 2026-12-23; never needed again), more than 60 minutes after the close (earlier, that day itself is recorded as
    missed) and only if step 9 follows before the next close: `run govern scripts.governance_job,forecast-init`, then
    `run govern scripts.governance_job,forecast-verify`: 6 forecasters, 14 trials, status ok.
    If init was interrupted, run it again (repair the checkpoint first if verify asks for it).
-9. **Go live** before the next close: `forecast_schedules_live = true`; plan, apply. Repeat the
+9. **Go live** (done 2026-12-23: 0 added, 4 changed, 0 destroyed) before the next close: `forecast_schedules_live = true`; plan, apply. Repeat the
    schedule list from step 4: three ENABLED, digest PAUSED, retries empty or 0.
-10. **Slack**: once a scoreboard exists, `run digest scripts.forecast_cloud,digest,--dry-run-post`.
+10. **Slack** (PENDING): once a scoreboard exists, `run digest scripts.forecast_cloud,digest,--dry-run-post`.
     Approve that post, then `forecast_digest_live = true`; plan, apply.
 
 ### Operating the forecast jobs

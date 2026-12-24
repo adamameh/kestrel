@@ -5,14 +5,14 @@
 test) are scheduled after 2026-12-29**, once soft-deleted holdout objects expire.
 **5A.2** forecasting core: branch `phase-5a2-forecasting`; ladder run and forecasters
 frozen by the owner 2026-12-22; local rehearsal passed 2026-12-23 (not counted).
-**5A.2b** official jobs on Cloud Run: branch `phase-5a2b-official`, deployed with every schedule
-paused; live state below. Trading is paper only. Access checks and the smoke test have run; no official forecast yet; nothing trades.
+**5A.2b** official jobs on Cloud Run: branch `phase-5a2b-official`, **live since 2026-12-23
+19:10 New York**; Slack digest still paused; live state below. Trading is paper only; nothing trades.
 
 ## 5A.2b live state (2026-12-23, reported by the owner)
 - Apply 1 done (30 added) and apply 2 done (12 added); 0 changed, 0 destroyed in both.
 - Image `sha256:f0a661705a489ccb9fdcf45802d90c895e05765a85b8d17a3989c515476348da`, built from
   commit `9f9cc32` as `kst-build`. All 4 jobs run on this digest.
-- All 4 schedulers PAUSED. No ledger exists: `forecast-init` has not run.
+- Schedulers: ingest, forecast and govern ENABLED, digest PAUSED.
 - Default-account roles removed (`roles/editor`, `roles/cloudbuild.builds.builder`); check 1 clean
   after apply 2.
 - Scheduler retry drift fixed (`e96fb37`); a fresh plan shows "No changes".
@@ -25,9 +25,13 @@ paused; live state below. Trading is paper only. Access checks and the smoke tes
 - **Smoke test passed 2026-12-23** (Part B step 7, before 17:00): cloud ingest OK; with `forecasting`
   halted the forecast job sent nothing ("forecasting is halted"); govern failed with
   `not_initialised` as intended and the alert email arrived. All 6 switches are back to running.
-- **Next: Part B steps 8 and 9**: `forecast-init` and `forecast-verify`, then unpause before the next
-  close. Step 10 (Slack) follows once a scoreboard exists.
-- The owner runs every cloud command. Work in the worktree `.claude/worktrees/5a2b`; not pushed.
+- **Go-live done 2026-12-23, 19:10 New York.** Step 8: `forecast-init` recorded 4 ladder runs and
+  6 forecasters (14 trials); `forecast-verify` ok (10 entries, chain and checkpoint agree).
+  Step 9: apply 0 added, 4 changed, 0 destroyed. F43 closed.
+- **Next:** check the first scheduled runs on 2026-12-24. Step 10 (Slack digest) is pending until a
+  scoreboard exists and the owner approves the dry-run post.
+- The owner runs every cloud command. Work in the worktree `.claude/worktrees/5a2b`; the branch is on
+  GitHub (the owner pushes), not yet merged to main.
 
 ## Done
 - 0 scaffold, CI, secret scanning, paper mode assertion
@@ -37,10 +41,11 @@ paused; live state below. Trading is paper only. Access checks and the smoke tes
 - 4A backtester; 4B trials, DSR, holdout; 4C robustness; 4D promotion gates
 - 4E ledgers and holdout behind IAM (steps 0-6)
 - 5A.2 `kestrel_models`, ladder, forecast ledger, scorer, local daily job, digest, spec indicators
+- 5A.2b official forecast jobs on Cloud Run, live (Slack digest pending)
 
 ## Next
 4E steps 7-9, then:
-- 5A.2b: finish the go-live checklist (live state above); `forecast-init` starts the official ledger
+- 5A.2b: watch the first scheduled runs, then RUNBOOK step 10 (Slack digest)
 - 5A.1 macro data in parallel once terms confirmed, [DATA_SOURCES.md](DATA_SOURCES.md)
 - 5A.3 LLM analysts (after baselines run; owner approves cost); "why it moved" explainer;
   news sentiment later
@@ -83,7 +88,8 @@ Later (design only, [ARCHITECTURE.md](ARCHITECTURE.md#planned-additions-2026-12-
   only: Pub/Sub, secrets, the other buckets, changing the govern job.
 - Smoke test (owner, 2026-12-23): the real ingest, the forecasting halt, and one alert email
   (`not_initialised`).
-- NOT tested: publish, drain, ledger write and Slack post in the cloud; a scheduler starting a job;
+- Go-live (owner, 2026-12-23): ledger and checkpoint writes in the cloud (`forecast-init`, 10 entries).
+- NOT tested: publish, drain, scoring and Slack post in the cloud; a scheduler starting a job;
   the other email alerts.
 - Risks: a corrupted stored snapshot stops later ingests until fixed by hand (F58); the
   secret filter cannot see native code that writes to the output directly; a crash inside a ledger append closes the ledger
@@ -119,8 +125,7 @@ the two (alpha per test 0.00036, 0.00107 and 0.00214).
 - **4E:** F01 real-write IAM test (kst-orchestrator); F02 JIT-grant exposure; F03 audit-head append-only (blocks 5B);
   F04 steps 7-9.
 - **5A:** F05 real LLM client and real cost; F06 per-agent SA at runtime; F07 persist run
-  state; F08 tamper-proof budgets; F41 publisher terms (5A.1); F42 licensed IV source; F43
-  Cloud Run forecast job (applied, paused; Part B steps 8-10 left); F53 news API terms;
+  state; F08 tamper-proof budgets; F41 publisher terms (5A.1); F42 licensed IV source; F53 news API terms;
   F58 corrupted snapshot.
 - **5B:** F60 default-account role alert (blocks 5B); F09 research submits via Pub/Sub; F10 PBO replay cache; F11 forecast filters vs
   rule 4 (owner decision); F54 research memory design; F56 diagnostics
