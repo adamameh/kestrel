@@ -39,8 +39,8 @@ locals {
     holdout = {
       "roles/storage.objectViewer" = ["promotion"]
     }
+    # Nobody but the owner can write here: checkpoints moved to the ledger bucket (F03).
     head = {
-      "roles/storage.objectUser"   = ["governance"]
       "roles/storage.objectViewer" = ["orchestrator"]
     }
   }

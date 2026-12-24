@@ -80,7 +80,7 @@ def test_no_account_can_change_a_job_or_act_as_another() -> None:
         "roles/pubsub.publisher", "roles/pubsub.subscriber", "roles/run.invoker",
         "roles/secretmanager.secretAccessor", "roles/storage.legacyBucketOwner",
         "roles/storage.legacyObjectOwner", "roles/storage.objectCreator",
-        "roles/storage.objectUser", "roles/storage.objectViewer",
+        "roles/storage.objectViewer",
     }  # fmt: skip
 
 

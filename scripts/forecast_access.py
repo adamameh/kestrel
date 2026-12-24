@@ -63,7 +63,7 @@ def expected(job: Job) -> list[Expected]:
     out += [Expected("bucket", "holdout", f"storage.objects.{p}", allowed=False)
             for p in ("list", "get", "create")]  # fmt: skip
     out += [
-        Expected("bucket", "head", "storage.objects.create", allowed=gov),
+        Expected("bucket", "head", "storage.objects.create", allowed=False),
         Expected("topic", "forecasts", "pubsub.topics.publish", allowed=job == "forecast"),
         Expected("topic", "submissions", "pubsub.topics.publish", allowed=False),
         Expected("subscription", "forecasts", "pubsub.subscriptions.consume", allowed=gov),

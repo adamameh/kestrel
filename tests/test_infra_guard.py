@@ -472,9 +472,7 @@ def test_audit_bucket_grants_are_exactly_the_expected_ones() -> None:
     log_roles = {g["role"] for g in access.values()}
     assert log_roles <= {"roles/storage.objectCreator", "roles/storage.objectViewer"}
     head = local("sealed_bucket_grants")["head"]
-    writers = {sa for role, sas in head.items() if role != "roles/storage.objectViewer"
-               for sa in sas}  # fmt: skip
-    assert writers == {"governance"}
+    assert set(head) == {"roles/storage.objectViewer"}  # no account can write the old heads (F03)
 
 
 def test_project_iam_needs_a_condition_on_every_member() -> None:
@@ -573,8 +571,7 @@ EXPECTED_SEALED_GRANTS = {
     "ledger": {"roles/storage.objectCreator": ["governance"],
                "roles/storage.objectViewer": ["governance"]},
     "holdout": {"roles/storage.objectViewer": ["promotion"]},
-    "head": {"roles/storage.objectUser": ["governance"],
-             "roles/storage.objectViewer": ["orchestrator"]},
+    "head": {"roles/storage.objectViewer": ["orchestrator"]},
 }  # fmt: skip
 RESEARCH = {"team-research", "svc-research"}
 
@@ -649,16 +646,16 @@ OWNER_ROLES = [
 
 @pytest.mark.parametrize(("bucket", "grants"), [
     ("holdout", [("roles/storage.objectViewer", [_sa("promotion")])]),
-    ("head", [("roles/storage.objectUser", [_sa("governance")]),
-              ("roles/storage.objectViewer", [_sa("orchestrator")])]),
+    ("head", [("roles/storage.objectViewer", [_sa("orchestrator")])]),
     ("ledger", [("roles/storage.objectCreator", [_sa("governance")]),
                 ("roles/storage.objectViewer", [_sa("governance")])]),
 ])  # fmt: skip
 def test_sealed_policies_are_unchanged_from_the_live_ones(
     bucket: str, grants: list[tuple[str, list[str]]]
 ) -> None:
-    """The live policies as the owner's plan of 2026-12-23 showed them. Written out in
-    full on purpose: changing one is an owner decision."""
+    """The live policies as the owner's plan of 2026-12-23 showed them, less governance's
+    write access to audit-head (F03, owner's decision). Written out in full on purpose:
+    changing one is an owner decision."""
     assert _sealed_policy(bucket) == OWNER_ROLES + grants
 
 

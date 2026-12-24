@@ -475,6 +475,17 @@ export KESTREL_MODE=paper KESTREL_GCP_PROJECT_ID=$P
 - **Stop forecasting now**: `kill_switch.py halt --scope forecasting --reason "..."` (scoring goes on)
   or `--scope global` (everything stops except recording missed days and alerting).
 - **Stop the schedules**: `forecast_schedules_live = false`; plan, apply.
+- **New image**: build (step 3), put the new digest in tfvars, plan, apply, then the access check (step 6).
+  **The next rebuild also carries the audit-head change (F03, owner 2026-12-23; NOT YET APPLIED):**
+  governance loses its write access to audit-head. Never apply that change on its own: the image
+  running now still expects the access, so `forecast-check-access` would show a known FAIL.
+  - Build from a commit that contains the change, and set the new digest before planning.
+  - Expect 0 to add, **5 to change** (4 jobs, the audit-head policy), 0 to destroy, plus only what
+    else that release announces. A plan with the policy but not the 4 jobs: stop, do not apply.
+  - Until then every plan from a branch with this change shows the policy as 1 to change. Apply
+    anything else (such as F60) from a commit without it.
+  - After the apply, all four access checks must say PASS on every line. Rolling back to an older
+    image brings the known govern FAIL back; the daily jobs do not use audit-head.
 - **Roll back**: the previous digest in tfvars; plan, apply. Never clear the digest: that plans to
   delete the jobs, and deletion protection stops it halfway.
 - **Checkpoint missing after a crash** (F47; every govern run fails): `forecast-verify` prints the

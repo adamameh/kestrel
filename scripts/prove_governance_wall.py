@@ -18,9 +18,9 @@ Research (team-research, svc-research) MUST NOT: list/get/create in the holdout;
 list/get/create in the ledger; create/delete in the head bucket; create in the
 audit log; consume the submissions or dead-letter subscriptions. MUST: publish
 to the submissions topic; list the research lake only with --expect-lake-read.
-Governance MUST: list/get/create in the ledger, create in the head bucket,
-consume the submissions subscription; MUST NOT: delete in the ledger, list the
-holdout, create in the audit log outside governance/. Orchestrator MUST NOT
+Governance MUST: list/get/create in the ledger, consume the submissions
+subscription; MUST NOT: delete in the ledger, create/delete in the head bucket
+(F03), list the holdout, create in the audit log outside governance/. Orchestrator MUST NOT
 create in the audit log under governance/ or in kestrel-control; MUST create and
 delete a doc in kestrel-runtime. Promotion (--with-promotion) MUST list/get the
 holdout and MUST NOT create in it or list the ledger. The ledger, holdout and
@@ -224,7 +224,8 @@ def _checks(  # noqa: PLR0915 - one flat list of checks reads best
     ]
     out += [
         iam(g, bucket_test(g, lb), "ledger", "storage.objects.delete", "denied"),
-        iam(g, bucket_test(g, headb), "head", "storage.objects.create", "allowed"),
+        iam(g, bucket_test(g, headb), "head", "storage.objects.create", "denied"),
+        iam(g, bucket_test(g, headb), "head", "storage.objects.delete", "denied"),
         iam(g, bucket_test(g, hb), "holdout", "storage.objects.list", "denied"),
         iam(g, sub_test(g, subn), "submissions sub", "pubsub.subscriptions.consume", "allowed"),
         Check(
