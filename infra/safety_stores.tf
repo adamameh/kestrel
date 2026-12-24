@@ -113,7 +113,8 @@ resource "google_storage_bucket" "audit_head" {
   public_access_prevention    = "enforced"
   force_destroy               = false
 
-  # head.json is overwritten by governance; keep every previous checkpoint.
+  # Checkpoints from before F03 (overwritten in place), kept as history. New ones are
+  # create-only objects under heads/ in the governance-ledger bucket.
   versioning {
     enabled = true
   }

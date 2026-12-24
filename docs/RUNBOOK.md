@@ -47,10 +47,13 @@ under `entries/`, 90-day retention (NOT locked; lock decision before Phase 11).
 - If an append fails, the failure (actor, action, run_id, error type) goes to
   `audit-fallback.jsonl` in the working directory and to stderr, then the action
   fails closed. On Cloud Run the local file is ephemeral; stderr reaches Cloud Logging.
-- Verify (read-only): `KESTREL_AUDIT_HEAD_BUCKET=<project>-kestrel-audit-head uv run python scripts/audit_checkpoint.py`.
+- Verify (read-only): `uv run python scripts/audit_checkpoint.py` (needs `KESTREL_GCP_PROJECT_ID` and
+  `KESTREL_AUDIT_LOG_BUCKET`); add `--prefix governance/` for the governance job's own chain.
 - Checkpoint the head (as governance): run `gcloud auth application-default login
   --impersonate-service-account=kst-governance@<project>.iam.gserviceaccount.com`
   yourself, then add `--write`. It refuses to write if verification fails.
+- Each chain has its own create-only checkpoints, `heads/audit/entries/` and `heads/audit/governance/` in
+  the governance-ledger bucket (F03). Before F03 both chains shared one overwritten `head.json`.
 
 ## Smoke test of the stores (owner, after apply)
 `uv run python scripts/smoke_stores.py` (env as above). Touches only `smoke-*`
@@ -194,12 +197,21 @@ messages on Pub/Sub; the governance job's `drain` runs them (below).
 - Regime periods: `config/governance/regimes.json`. A period may not reach the holdout start.
 
 ### Ledger integrity (trials and gates)
-- Both ledgers are object chains anchored by checkpoints in the audit-head bucket
-  (`ledgers/trials-head.json`, `ledgers/gates-head.json`). Every read and append re-verifies
+- Both ledgers are object chains anchored by create-only checkpoints, one per entry, under
+  `heads/trials/` and `heads/gates/` in the governance-ledger bucket (F03). Every read and append re-verifies
   and fails closed. Never hand-edit an object.
 - If verification fails or the head disagrees: stop governance runs, verify the chain, then
   the owner reconciles the checkpoint. A crash between object create and checkpoint write
   causes exactly this.
+
+### One-time copy of the old checkpoints (F03, owner) - NOT YET RUN
+Until it has run, a trial or gate ledger that already has entries refuses every read and append.
+1. Grant kst-governance just in time (Phase 4E section below), wait a minute or two.
+2. `uv run python scripts/governance_job.py copy-heads` (dry run, writes nothing). `REFUSED` means the
+   old checkpoints and the chains disagree: stop and investigate.
+3. The same with `--apply`; expect "copied and verified". Then without it: "nothing left to copy".
+4. Verify both audit chains (Audit log section), then revoke the grant.
+The old objects in the audit-head bucket are not touched. Running it again is safe.
 
 ### Promotion gates (Phase 4D/4E)
 - Thresholds: `config/governance/gates.json`. Missing or invalid means every gate is

@@ -101,7 +101,9 @@ def test_drain_refuses_to_start_without_a_trial_cap(
     assert "REFUSED to drain" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("cmd", [["drain"], ["evaluate", "--seq", "3", "--hash", "ab"]])
+@pytest.mark.parametrize(
+    "cmd", [["drain"], ["evaluate", "--seq", "3", "--hash", "ab"], ["copy-heads"]]
+)
 def test_governance_job_refuses_any_other_identity(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

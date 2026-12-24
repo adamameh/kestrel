@@ -103,7 +103,7 @@ def test_checkpoint_refuses_to_write_over_a_broken_chain(clock: FakeClock) -> No
     log = GcsAuditLog(objs, clock)
     for i in range(3):
         log.append(actor="a", action="x", inputs={"i": i}, outcome="ok")
-    heads = HeadCheckpointStore(FakeObjectStore())
+    heads = HeadCheckpointStore(FakeObjectStore(), "entries/")
     _, put = lines()
     assert checkpoint(log, heads, write=True, now=NOW, out=put) == 0
     cp = heads.read()

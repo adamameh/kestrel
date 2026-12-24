@@ -167,7 +167,7 @@ def test_checkpoint_detects_tail_truncation(
     log: GcsAuditLog, objs: FakeObjectStore, clock: FakeClock
 ) -> None:
     fill(log, 4)
-    cps = HeadCheckpointStore(FakeObjectStore())
+    cps = HeadCheckpointStore(FakeObjectStore(), "entries/")
     seq, head = verify_against_checkpoint(log, cps.read())
     cps.write(seq, head, clock.now())
     del objs.objects["entries/000000000004.json"]  # retention would forbid this
@@ -181,7 +181,7 @@ def test_checkpoint_detects_rewritten_history(
     log: GcsAuditLog, objs: FakeObjectStore, clock: FakeClock
 ) -> None:
     fill(log, 3)
-    cps = HeadCheckpointStore(FakeObjectStore())
+    cps = HeadCheckpointStore(FakeObjectStore(), "entries/")
     cps.write(*verify_against_checkpoint(log, None), clock.now())
     # attacker rebuilds a whole valid chain with different content
     objs.objects.clear()
@@ -193,12 +193,70 @@ def test_checkpoint_detects_rewritten_history(
 
 
 def test_checkpoint_roundtrip(clock: FakeClock) -> None:
-    cps = HeadCheckpointStore(FakeObjectStore())
+    cps = HeadCheckpointStore(FakeObjectStore(), "entries/")
     assert cps.read() is None
     cps.write(7, "a" * 64, clock.now())
     cp = cps.read()
     assert cp is not None
     assert (cp.seq, cp.hash) == (7, "a" * 64)
+
+
+def test_checkpoints_are_numbered_create_only_objects(clock: FakeClock) -> None:
+    store = FakeObjectStore()
+    cps = HeadCheckpointStore(store, "entries/")
+    cps.write(3, "a" * 64, clock.now())
+    first = dict(store.objects)
+    cps.write(9, "b" * 64, clock.now())
+    cps.write(9, "b" * 64, clock.now())  # nothing new: no third object
+    names = [f"heads/audit/entries/{n:012d}.json" for n in (1, 2)]
+    assert sorted(store.objects) == names
+    assert store.objects[names[0]] == first[names[0]]
+    newest = cps.read()
+    assert newest is not None
+    assert newest.seq == 9
+    for seq, h in ((9, "c" * 64), (5, "a" * 64)):  # another hash, or going back
+        with pytest.raises(AuditIntegrityError, match="not after"):
+            cps.write(seq, h, clock.now())
+    store.objects[f"heads/audit/entries/{3:012d}.json"] = first[names[0]]
+    with pytest.raises(AuditIntegrityError, match="goes back"):
+        cps.read()
+
+
+def test_the_two_audit_chains_never_share_a_checkpoint(
+    objs: FakeObjectStore, clock: FakeClock
+) -> None:
+    """Before F03 both used one head.json: checkpointing one broke the other's check."""
+    store = FakeObjectStore()
+    logs = {p: GcsAuditLog(objs, clock, prefix=p) for p in ("entries/", "governance/")}
+    fill(logs["entries/"], 2)
+    fill(logs["governance/"], 5)
+    for p, chain in logs.items():
+        HeadCheckpointStore(store, p).write(*verify_against_checkpoint(chain, None), clock.now())
+    for p, n in (("entries/", 2), ("governance/", 5)):
+        cp = HeadCheckpointStore(store, p).read()
+        assert cp is not None
+        assert cp.seq == n
+        verify_against_checkpoint(logs[p], cp)
+    with pytest.raises(ValueError, match="prefix"):
+        HeadCheckpointStore(store, "a/b/")
+
+
+def test_a_racing_checkpoint_is_refused_and_a_landed_one_counts(clock: FakeClock) -> None:
+    store = FakeObjectStore()
+    a, b = HeadCheckpointStore(store, "entries/"), HeadCheckpointStore(store, "entries/")
+
+    def a_writes_first(seq: int, h: str) -> None:
+        def go(_name: str) -> None:
+            store.before_create = None
+            a.write(seq, h, clock.now())
+
+        store.before_create = go
+
+    a_writes_first(4, "a" * 64)
+    b.write(4, "a" * 64, clock.now())  # the same checkpoint: fine
+    a_writes_first(6, "b" * 64)
+    with pytest.raises(AuditIntegrityError, match="another run"):
+        b.write(5, "c" * 64, clock.now())
 
 
 # ---------------------------------------------------------------- loud failure

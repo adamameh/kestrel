@@ -14,7 +14,7 @@ import pytest
 from tests.validation.fake_cloud import GCS, FakeCloud, use_fake_cloud
 from tests.validation.helpers import register
 
-from kestrel_validation import gates, stores, trials
+from kestrel_validation import gates, stores
 from kestrel_validation.chain_store import CheckpointAnchor, MemoryObjects, ObjectChainStore
 from kestrel_validation.gates import GateIntegrityError, RevocationBody
 from kestrel_validation.stores import StoreConfigError, load_store_config
@@ -191,8 +191,11 @@ def test_registry_writes_the_governance_bucket_as_governance(cloud: FakeCloud) -
     register(reg, "fam-a")
     register(reg, "fam-b")
     ledger = cloud.buckets["ledger-b"]
-    assert sorted(ledger.data) == ["trials/000000000001.json", "trials/000000000002.json"]
-    cp = json.loads(cloud.buckets["head-b"].data[trials.TRIALS_CHECKPOINT])
+    assert sorted(ledger.data) == [
+        *(f"heads/trials/{n:012d}.json" for n in (1, 2)), *(f"trials/{n:012d}.json" for n in (1, 2))
+    ]  # fmt: skip
+    assert "head-b" not in cloud.buckets  # nothing is overwritten in audit-head any more (F03)
+    cp = json.loads(ledger.data["heads/trials/000000000002.json"])
     assert cp["seq"] == 2
     assert cp["hash"] == reg.head_hash()
     # every append is mirrored to the audit log with its seq and hash
@@ -208,15 +211,17 @@ def test_registry_writes_the_governance_bucket_as_governance(cloud: FakeCloud) -
 def test_registry_checkpoint_missing_or_behind_fails_closed(cloud: FakeCloud) -> None:
     reg = governance_registry()
     register(reg, "fam-a")
-    head = cloud.buckets["head-b"]
-    old = head.data[trials.TRIALS_CHECKPOINT]
+    data = cloud.buckets["ledger-b"].data
     register(reg, "fam-b")
-    head.data[trials.TRIALS_CHECKPOINT] = old  # anchor rolled back one entry
+    del data["heads/trials/000000000002.json"]  # the newest checkpoint is missing
     with pytest.raises(LedgerIntegrityError):
         reg.verify()
     with pytest.raises(LedgerIntegrityError):
         register(reg, "fam-c")
-    del head.data[trials.TRIALS_CHECKPOINT]  # anchor removed
+    del data["heads/trials/000000000001.json"]  # and now every one
+    with pytest.raises(ValueError, match="disappeared"):
+        reg.verify()  # this process had seen it
+    reg = governance_registry()
     with pytest.raises(LedgerIntegrityError, match="no head checkpoint"):
         reg.verify()
     with pytest.raises(LedgerIntegrityError, match="no head checkpoint"):
@@ -228,8 +233,7 @@ def test_gate_store_on_gcs_is_anchored_too(cloud: FakeCloud) -> None:
     store.append(actor="governance", kind="revocation",
                  body=RevocationBody(strategy_id="s1", reason="test"))  # fmt: skip
     assert "gates/000000000001.json" in cloud.buckets["ledger-b"].data
-    assert gates.GATES_CHECKPOINT in cloud.buckets["head-b"].data
-    del cloud.buckets["head-b"].data[gates.GATES_CHECKPOINT]
+    del cloud.buckets["ledger-b"].data["heads/gates/000000000001.json"]
     with pytest.raises(GateIntegrityError):
         store.entries()
 
@@ -261,7 +265,8 @@ def test_only_the_governance_job_installs_the_real_cloud() -> None:
 def test_the_forecast_scripts_cannot_open_the_governance_stores() -> None:
     """governance_job.py stays the single entry point (owner, 2026-12-23): it checks the
     identity, opens the stores and hands them over. The other scripts have no way to."""
-    for name in ("forecast_access", "forecast_cloud", "forecast_govern", "forecast_render"):
+    for name in ("copy_heads", "forecast_access", "forecast_cloud", "forecast_govern",
+                 "forecast_render"):  # fmt: skip
         tree = ast.parse((REPO / f"scripts/{name}.py").read_text())
         used = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
         used |= {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}

@@ -3,6 +3,7 @@
     export KESTREL_MODE=paper
     uv run python scripts/governance_job.py drain [--max 200]
     uv run python scripts/governance_job.py evaluate --seq N --hash H
+    uv run python scripts/governance_job.py copy-heads [--apply]   # one-time, F03
     python -m scripts.governance_job forecast-govern    # Cloud Run; also forecast-init,
                                                         # forecast-verify, forecast-repair
 
@@ -18,6 +19,8 @@ drain     decide queued research submissions (kestrel_validation.submissions):
 evaluate  run the promotion gates on one recorded candidate trial and append its
           GateRecord (promotion.evaluate_candidate). Exit 0 whatever the verdict;
           the verdict is printed and recorded.
+copy-heads  copy the pre-F03 head checkpoints to create-only objects (scripts/copy_heads.py).
+          Dry run unless --apply; exit 1 = refused, nothing copied.
 forecast-*  the official forecast ledger (scripts/forecast_govern.py, Phase 5A.2b).
           Cloud Run only: never impersonates, whatever stores.json says. This file
           opens the ledger bucket and audit log for it; it gets no other store, and
@@ -34,22 +37,28 @@ from pathlib import Path
 if not __package__:  # run as a file: make the repo root importable, as -m does
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from scripts import forecast_cloud, forecast_govern
+from scripts import copy_heads, forecast_cloud, forecast_govern
 
 from kestrel_core.audit import AuditLog
 from kestrel_core.clock import SystemClock
 from kestrel_core.config import load_settings
 from kestrel_core.redaction import install_output_filter
+from kestrel_gcp.audit_gcs import GcsAuditLog
 from kestrel_gcp.governance import GcpGovernanceCloud
 from kestrel_gcp.identity import IdentityError, assert_identity, credentials_for
 from kestrel_gcp.identity import subscriber_client as _subscriber
 from kestrel_gcp.submissions_pubsub import drain
 from kestrel_validation import stores
 from kestrel_validation.chain_store import Objects
-from kestrel_validation.gates import EvaluationBody
+from kestrel_validation.gates import GATES_HEADS, EvaluationBody, gate_hashes
 from kestrel_validation.promotion import evaluate_candidate
 from kestrel_validation.submissions import Outcome, drain_one
-from kestrel_validation.trials import governance_registry, load_trial_cap
+from kestrel_validation.trials import (
+    TRIALS_HEADS,
+    governance_registry,
+    load_trial_cap,
+    trial_hashes,
+)
 
 ACTOR = "governance-job"
 
@@ -100,6 +109,24 @@ def _evaluate(seq: int, entry_hash: str) -> int:
     return 0
 
 
+def _copy_heads(cfg: stores.StoreConfig, apply: bool) -> int:
+    log = stores.gcs_objects(cfg, cfg.bucket("audit"), "governance")
+    clock = SystemClock()
+    return copy_heads.copy_heads(
+        ledgers={
+            "trials": copy_heads.Ledger(trial_hashes(cfg), copy_heads.OLD_TRIALS, TRIALS_HEADS),
+            "gates": copy_heads.Ledger(gate_hashes(cfg), copy_heads.OLD_GATES, GATES_HEADS),
+        },
+        chains={p: GcsAuditLog(log, clock, prefix=p) for p in ("entries/", "governance/")},
+        old=stores.gcs_objects(cfg, cfg.bucket("head"), "governance"),
+        new=stores.gcs_objects(cfg, cfg.bucket("ledger"), "governance"),
+        audit=stores.gcs_audit(cfg),
+        now=clock.now,
+        apply=apply,
+        out=lambda m: sys.stdout.write(m + "\n"),
+    )
+
+
 def _forecast_stores(cfg: stores.StoreConfig) -> tuple[Objects, AuditLog]:
     """All the forecast commands get: the governance-ledger bucket and the audit log."""
     cloud = GcpGovernanceCloud()
@@ -123,6 +150,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     e = sub.add_parser("evaluate")
     e.add_argument("--seq", type=int, required=True)
     e.add_argument("--hash", required=True)
+    h = sub.add_parser("copy-heads")
+    h.add_argument("--apply", action="store_true")
     forecast_govern.add_commands(sub)
     args = ap.parse_args(argv)
     load_settings()  # mode assertion (paper) before anything else
@@ -139,6 +168,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     stores.install_cloud(GcpGovernanceCloud())
     if args.cmd == "drain":
         return _drain(cfg, args.max)
+    if args.cmd == "copy-heads":
+        return _copy_heads(cfg, args.apply)
     return _evaluate(args.seq, args.hash)
 
 

@@ -99,7 +99,6 @@ class Settings(BaseSettings):
     firestore_control_db: str = Field(default="kestrel-control", pattern=_DB_RE)
     firestore_runtime_db: str = Field(default="kestrel-runtime", pattern=_DB_RE)
     audit_log_bucket: str | None = Field(default=None, pattern=_BUCKET_RE)
-    audit_head_bucket: str | None = Field(default=None, pattern=_BUCKET_RE)
 
     @model_validator(mode="after")
     def _mode_must_be_consistent(self) -> Self:

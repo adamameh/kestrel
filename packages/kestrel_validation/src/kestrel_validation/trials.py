@@ -65,7 +65,7 @@ from kestrel_core.audit import AuditLog
 from kestrel_core.clock import Clock, SystemClock
 from kestrel_core.domain_types import UtcDatetime
 from kestrel_core.strategy_spec import FamilyId, Hypothesis, StrategySpec
-from kestrel_validation.chain_store import CheckpointAnchor, HeadAnchor, ObjectChainStore
+from kestrel_validation.chain_store import AppendOnlyAnchor, HeadAnchor, ObjectChainStore
 from kestrel_validation.local_audit import JsonlAuditLog
 from kestrel_validation.stores import (
     StoreConfig,
@@ -739,7 +739,7 @@ class TrialRegistry:
 
 
 TRIALS_PREFIX: Final = "trials/"
-TRIALS_CHECKPOINT: Final = "ledgers/trials-head.json"
+TRIALS_HEADS: Final = "heads/trials/"  # create-only, in the governance-ledger bucket (F03)
 
 
 def governance_registry() -> TrialRegistry:
@@ -760,7 +760,7 @@ def governance_registry() -> TrialRegistry:
             problem,
         )
     store = memo(("trials", cfg), lambda: _gcs_store(cfg))
-    anchor = CheckpointAnchor(gcs_objects(cfg, cfg.bucket("head"), "governance"), TRIALS_CHECKPOINT)
+    anchor = AppendOnlyAnchor(gcs_objects(cfg, cfg.bucket("ledger"), "governance"), TRIALS_HEADS)
     return TrialRegistry(store, clock, gcs_audit(cfg), cap, problem, anchor=anchor)
 
 
@@ -769,6 +769,11 @@ def _gcs_store(cfg: StoreConfig) -> ObjectChainStore[LedgerEntry]:
         gcs_objects(cfg, cfg.bucket("ledger"), "governance"), prefix=TRIALS_PREFIX,
         model=LedgerEntry, verify=_verify, integrity_error=LedgerIntegrityError,
     )  # fmt: skip
+
+
+def trial_hashes(cfg: StoreConfig) -> list[str]:
+    """Read-only: the hash of every entry of the verified chain (F03 head copy)."""
+    return [e.hash for e in _gcs_store(cfg).entries()]
 
 
 def _clusters(trials: Sequence[TrialBody]) -> dict[TrialKey, TrialKey]:

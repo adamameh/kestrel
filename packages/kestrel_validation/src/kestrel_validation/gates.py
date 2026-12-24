@@ -48,9 +48,9 @@ from kestrel_core.audit import AuditLog
 from kestrel_core.clock import Clock, SystemClock
 from kestrel_core.domain_types import UtcDatetime
 from kestrel_core.market_calendar import MarketCalendar
-from kestrel_validation.chain_store import CheckpointAnchor, HeadAnchor, ObjectChainStore
+from kestrel_validation.chain_store import AppendOnlyAnchor, HeadAnchor, ObjectChainStore
 from kestrel_validation.local_audit import JsonlAuditLog
-from kestrel_validation.stores import gcs_audit, gcs_objects, load_store_config, memo
+from kestrel_validation.stores import StoreConfig, gcs_audit, gcs_objects, load_store_config, memo
 
 __all__ = [
     "GATES_DIR",
@@ -603,7 +603,19 @@ class GateStore:
 
 
 GATES_PREFIX: Final = "gates/"
-GATES_CHECKPOINT: Final = "ledgers/gates-head.json"
+GATES_HEADS: Final = "heads/gates/"  # create-only, in the governance-ledger bucket (F03)
+
+
+def _gcs_ledger(cfg: StoreConfig) -> ObjectChainStore[GateEntry]:
+    return ObjectChainStore(
+        gcs_objects(cfg, cfg.bucket("ledger"), "governance"), prefix=GATES_PREFIX,
+        model=GateEntry, verify=_verify, integrity_error=GateIntegrityError,
+    )  # fmt: skip
+
+
+def gate_hashes(cfg: StoreConfig) -> list[str]:
+    """Read-only: the hash of every entry of the verified chain (F03 head copy)."""
+    return [e.hash for e in _gcs_ledger(cfg).entries()]
 
 
 def _governance_gate_store() -> GateStore:
@@ -616,11 +628,8 @@ def _governance_gate_store() -> GateStore:
     if cfg.backend == "local":
         return GateStore(JsonlGateLedger(GATES_DIR / "gates.jsonl"), clock,
                          JsonlAuditLog(GATES_DIR / "audit.jsonl", clock))  # fmt: skip
-    ledger = memo(("gates", cfg), lambda: ObjectChainStore(
-        gcs_objects(cfg, cfg.bucket("ledger"), "governance"), prefix=GATES_PREFIX,
-        model=GateEntry, verify=_verify, integrity_error=GateIntegrityError,
-    ))  # fmt: skip
-    anchor = CheckpointAnchor(gcs_objects(cfg, cfg.bucket("head"), "governance"), GATES_CHECKPOINT)
+    ledger = memo(("gates", cfg), lambda: _gcs_ledger(cfg))
+    anchor = AppendOnlyAnchor(gcs_objects(cfg, cfg.bucket("ledger"), "governance"), GATES_HEADS)
     return GateStore(ledger, clock, gcs_audit(cfg), anchor)
 
 

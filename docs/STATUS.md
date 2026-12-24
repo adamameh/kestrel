@@ -122,7 +122,7 @@ the two (alpha per test 0.00036, 0.00107 and 0.00214).
   (live intraday subset) starts. Stage 1 uses the historical API, which has no 30-symbol cap.
 
 ## Open follow-ups (full text in [DECISIONS.md](DECISIONS.md))
-- **4E:** F01 real-write IAM test (kst-orchestrator); F02 JIT-grant exposure; F03 audit-head append-only (blocks 5B);
+- **4E:** F01 real-write IAM test (kst-orchestrator); F02 JIT-grant exposure; F03 create-only heads (built; owner runs the copy, RUNBOOK; blocks 5B);
   F04 steps 7-9.
 - **5A:** F05 real LLM client and real cost; F06 per-agent SA at runtime; F07 persist run
   state; F08 tamper-proof budgets; F41 publisher terms (5A.1); F42 licensed IV source; F53 news API terms;

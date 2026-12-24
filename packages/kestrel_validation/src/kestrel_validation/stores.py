@@ -6,8 +6,9 @@ and gate-store build (fail closed).
 
 * ``gcs``: the trial registry and gate ledger are create-only object chains in
   the governance ledger bucket, written AS the governance service account (local
-  runs impersonate it; the owner holds TokenCreator on it). Head checkpoints go to
-  the governance-only audit-head bucket, every append is mirrored to the audit
+  runs impersonate it; the owner holds TokenCreator on it). Head checkpoints are
+  create-only objects under heads/ in the same bucket (F03; ``head_bucket`` holds only
+  the older ones), every append is mirrored to the audit
   log, and the holdout is read AS the promotion service account. IAM, not this
   code, keeps research identities out: they hold no grant on these buckets.
 * ``local``: the Phase 4B/4D JSONL files under data/. For tests and offline

@@ -9,9 +9,9 @@
   ours and the append counts as done.
 * The head is discovered by probing (exponential then binary search) because
   entries are contiguous: seq n+1 is only written after seq n exists.
-* Head checkpoints live in a separate bucket that only the governance service
-  account can write; ``verify_against_checkpoint`` checks the chain and that the
-  checkpointed entry is still there unchanged.
+* Head checkpoints are create-only objects in the governance-ledger bucket, which only
+  the governance service account can write (F03); ``verify_against_checkpoint`` checks
+  the chain and that the checkpointed entry is still there unchanged.
 """
 
 from __future__ import annotations
@@ -43,7 +43,7 @@ __all__ = [
 ]
 
 MAX_APPEND_ATTEMPTS: Final = 20
-CHECKPOINT_OBJECT: Final = "head.json"
+CHECKPOINTS: Final = "heads/audit/"  # in the governance-ledger bucket (F03)
 
 
 class ObjectStore(Protocol):
@@ -54,7 +54,7 @@ class ObjectStore(Protocol):
     def read(self, name: str) -> bytes | None: ...
 
     def put(self, name: str, data: bytes) -> None:
-        """Overwrite. Used only for checkpoints, in the governance-only bucket."""
+        """Overwrite. Nothing on GCS uses it since F03 (checkpoints are create-only)."""
         ...
 
 
@@ -214,22 +214,51 @@ class Checkpoint:
 
 
 class HeadCheckpointStore:
-    """Head hash kept outside the log, in a bucket only governance can write."""
+    """Head checkpoints of one audit chain, outside the log, where only governance can
+    create (F03): one create-only object per checkpoint, numbered 1, 2, 3, ... under
+    ``heads/audit/<chain>``. The number is not the entry's seq: checkpoints skip entries.
+    Nothing is overwritten, and each audit chain (``entries/``, ``governance/``) has its own."""
 
-    def __init__(self, objects: ObjectStore, *, name: str = CHECKPOINT_OBJECT) -> None:
+    def __init__(self, objects: ObjectStore, chain: str) -> None:
+        if chain.count("/") != 1 or not chain.endswith("/") or chain == "/":
+            raise ValueError("chain must be the audit log prefix, e.g. 'entries/'")
         self._objects = objects
-        self._name = name
+        self._prefix = f"{CHECKPOINTS}{chain}"
 
-    def read(self) -> Checkpoint | None:
-        raw = self._objects.read(self._name)
+    def _get(self, n: int) -> Checkpoint | None:
+        raw = self._objects.read(f"{self._prefix}{n:012d}.json")
         if raw is None:
             return None
         d = json.loads(raw)
         return Checkpoint(seq=int(d["seq"]), hash=str(d["hash"]), written_at=str(d["written_at"]))
 
+    def _newest(self) -> tuple[int, Checkpoint | None]:
+        n, last = 0, None
+        while (cp := self._get(n + 1)) is not None:
+            if last is not None and cp.seq <= last.seq:
+                raise AuditIntegrityError(f"checkpoint {n + 1} goes back to entry {cp.seq}")
+            n, last = n + 1, cp
+        return n, last
+
+    def first(self) -> Checkpoint | None:
+        return self._get(1)
+
+    def read(self) -> Checkpoint | None:
+        return self._newest()[1]
+
     def write(self, seq: int, head: str, at: datetime) -> None:
+        """Add a checkpoint. Repeating the newest one does nothing."""
+        n, last = self._newest()
+        if last is not None and seq <= last.seq:
+            if (seq, head) == (last.seq, last.hash):
+                return
+            raise AuditIntegrityError(f"checkpoint at entry {seq} is not after entry {last.seq}")
         body = {"seq": seq, "hash": head, "written_at": ensure_utc(at).isoformat()}
-        self._objects.put(self._name, json.dumps(body, sort_keys=True).encode())
+        name = f"{self._prefix}{n + 1:012d}.json"
+        if not self._objects.create(name, json.dumps(body, sort_keys=True).encode()):
+            now = self._get(n + 1)  # our own create may have landed before a timeout
+            if now is None or (now.seq, now.hash) != (seq, head):
+                raise AuditIntegrityError(f"another run wrote checkpoint {n + 1}; run again")
 
 
 def verify_against_checkpoint(log: GcsAuditLog, cp: Checkpoint | None) -> tuple[int, str]:

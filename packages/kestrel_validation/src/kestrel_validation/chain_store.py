@@ -14,9 +14,10 @@ production, an in-memory fake in tests).
 * Entries are immutable once created, so verified entries are cached; every read
   still re-discovers the head, re-checks that the last cached object is present
   and unchanged, and re-verifies the whole chain.
-* The head is anchored outside the chain (``HeadAnchor``): a checkpoint object in
-  the governance-only audit-head bucket, written after each append. Every append
-  is also mirrored to the audit log by the caller.
+* The head is anchored outside the chain (``HeadAnchor``): one create-only checkpoint
+  object per entry under ``heads/`` in the same bucket, written after each append
+  (``AppendOnlyAnchor``, F03). Every append is also mirrored to the audit log by the
+  caller.
 """
 
 from __future__ import annotations
@@ -51,7 +52,7 @@ class Objects(Protocol):
     def read(self, name: str) -> bytes | None: ...
 
     def put(self, name: str, data: bytes) -> None:
-        """Overwrite (checkpoints only, in the governance-only head bucket)."""
+        """Overwrite (the local rehearsal's checkpoint only; nothing on GCS, F03)."""
         ...
 
 
@@ -160,7 +161,8 @@ class HeadAnchor(Protocol):
 
 
 class CheckpointAnchor:
-    """Head checkpoint object (overwritten; the bucket keeps old versions)."""
+    """One checkpoint object, overwritten in place: the local rehearsal, and reading the
+    pre-F03 checkpoints (scripts/copy_heads.py). Never written on GCS."""
 
     def __init__(self, objects: Objects, name: str) -> None:
         self._objects = objects
@@ -195,9 +197,9 @@ def _position(name: str, raw: bytes) -> tuple[int, str]:
 
 class AppendOnlyAnchor:
     """One create-only checkpoint object per entry, ``{prefix}{seq:012d}.json``
-    (Phase 5A.2b, F03 for the forecast ledger). Nothing is ever overwritten, so it
-    needs no more than objectCreator, and a retention policy can cover it. ``write``
-    refuses to leave a gap, so the newest checkpoint is found by probing."""
+    (Phase 5A.2b for the forecast ledger, F03 for trials and gates). Nothing is ever
+    overwritten, so it needs no more than objectCreator, and a retention policy can
+    cover it. ``write`` refuses to leave a gap, so the newest checkpoint is found by probing."""
 
     def __init__(self, objects: Objects, prefix: str) -> None:
         if not prefix.endswith("/"):

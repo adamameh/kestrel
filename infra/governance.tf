@@ -3,8 +3,9 @@
 #   governance-ledger bucket: trial registry, gate ledger, submission markers.
 #       Create-only objects (objectCreator: no overwrite, no delete) written ONLY
 #       by kst-governance. Retention 365 days, NOT locked (lock decision before
-#       Phase 11). Head checkpoints live in the audit-head bucket (governance
-#       objectUser there already) and every append is mirrored to the audit log.
+#       Phase 11). Head checkpoints are create-only objects under heads/
+#       in this bucket too (F03; audit-head keeps only the older ones), and every
+#       append is mirrored to the audit log.
 #   holdout bucket: the sealed holdout Parquet (on/after holdout_start). Read ONLY
 #       by kst-promotion. No service account can write it; the owner uploads once.
 #   research lake: research identities get objectViewer, and only after the owner
