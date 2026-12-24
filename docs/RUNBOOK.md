@@ -184,6 +184,13 @@ messages on Pub/Sub; the governance job's `drain` runs them (below).
   yet (Phase 5B).
 - `config/backtest_costs.json` must carry `approved_by`/`approved_on`.
 
+### Diagnostics (F56, reports only, never gates)
+- Every research run also writes `diagnostics.json`: profit by time of entry, the result without the
+  best days, per-trade figures, and whether the spec uses volume (not live-comparable).
+- From the main checkout, read-only, pre-holdout data, no trial spent:
+  `uv run python -m kestrel_validation.references` (buy-and-hold and 50/200 crossover, before costs;
+  `--start`, `--end`) and `uv run python -m kestrel_validation.band_touch`.
+
 ### Sealed holdout
 - Every lake date on or after `holdout_start` in `config/governance/holdout.json` (2025-06-18, frozen) is sealed. Research readers raise or clip, and `run_trial` refuses bars dated there. Only the promotion job (4D) reads it, once per candidate, through `kestrel_validation.promotion.open_holdout`.
 - Reads are limited to one per family. A further read in the same family needs an owner-approved `holdout_extra_read` request naming the family and candidate. It is consumed once and logged, and each read also counts as a trial.

@@ -49,10 +49,10 @@ frozen by the owner 2026-12-22; local rehearsal passed 2026-12-23 (not counted).
 - 5A.1 macro data in parallel once terms confirmed, [DATA_SOURCES.md](DATA_SOURCES.md)
 - 5A.3 LLM analysts (after baselines run; owner approves cost); "why it moved" explainer;
   news sentiment later
-- Diagnostics phase (small, before 5B; F56): build P01-P06 as reports, none a gate
-  ([DECISIONS.md](DECISIONS.md)). P07 comes with universe Stage 1
-- **5B blockers** (owner, 2026-12-23; after the 5A.2b go-live, one commit each): F03 create-only
-  Phase 4E checkpoints and audit head; F60 alert on default-account roles and the re-check rule
+- Diagnostics phase (F56): P01-P06 built as reports, none a gate ([DECISIONS.md](DECISIONS.md)); not
+  yet run on real data. P07 comes with universe Stage 1
+- **5B blockers**, built 2026-12-23, owner steps left (RUNBOOK): F03 run the one-time copy, then
+  decide on the audit-head grant; F60 apply the alert (1 to add), then its live test
 - 5B prerequisites: F08 tamper-proof budgets, F57 coordinator's own service account
 - 5B research memory first, then literature scout, strategy researcher, red team, research
   coordinator; backlog [HYPOTHESES.md](HYPOTHESES.md) (H-001 to H-007, none tested as a strategy)

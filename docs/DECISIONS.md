@@ -238,11 +238,12 @@ describes the `local` backend used by tests. Earlier "Phase 5" means 5A/5B.
 - 2026-12-23 F56, P01-P03 built (`kestrel_validation.diagnostics`, written as `diagnostics.json` by the research CLI): time of day is the time of ENTRY; the hours between the first and the last are cut in half, so an early close moves the edges; "best 1% of days" rounds up; a break-even trade is neither a win nor a loss. A static guard keeps every module except the CLI from importing it.
 - 2026-12-23 F56, P04 built (`python -m kestrel_validation.references`): both references cover the same sessions, include dividends, are BEFORE costs (the trade count is shown) and earn 0% in cash. The crossover is decided on a completed close and traded at the next session's open (rule 6). Pre-holdout data only, through the sealed reader. Not yet run on the real lake.
 - 2026-12-23 F56, P05 built: `VOLUME_KINDS` in strategy_spec (today only `vwap_dist`); a flag, never a block, and no spec hash changes. A test feeds every indicator the same prices with different volumes, so a new volume-based one cannot be missed. Not covered: no signal fires on a zero-volume bar, which will happen more often on IEX, for every spec.
+- 2026-12-23 F56, P06 built (`python -m kestrel_validation.band_touch`): same bands as the scorer; a touch is the session's high or low reaching the band. Pre-holdout data only. It does not read the forward lane: the guard allows only the forecast jobs there, and adding a reader is an owner decision (nothing to see before late January 2027, when bands start). The official ledger, scorer and jobs are unchanged.
 
 ## Approved diagnostics P01-P07 (owner, 2026-12-22)
 
-**Approved, not built; none is a gate.** gates.json, the harness, the scorer and all config are
-still unchanged. Making any of them a gate needs a new owner decision (rule 12). Source:
+**P01-P06 built 2026-12-23 (F56), P07 waits for universe Stage 1; none is a gate.** gates.json, the
+harness, the scorer and all config are unchanged. Making any of them a gate needs a new owner decision (rule 12). Source:
 external ideas, unverified.
 
 - P01 [harness report] Profit attribution by time of day: first hour, midday, afternoon, close. Diagnostic only. Bucket edges must follow the session calendar (early closes).
@@ -286,7 +287,7 @@ external ideas, unverified.
 - F10 [Phase 5 follow-up, owner 2026-12-21] PBO replay cost and blast radius: cache variant replays keyed by spec hash + data hash + code (git) hash so each evaluation does not re-run the whole family; a spec that cannot be replayed becomes a recorded failure in the replay matrix (counted against the candidate, never silently dropped), not a CANNOT_EVALUATE that blocks the whole family.
 - F11 [Phase 5B, owner decision] Forecast filters in strategy specs conflict with hard rule 4 and the Phase 4 gate requirement (docs/ANALYST_MODE.md, Open questions). Until decided, forecast-filtered strategies stay ALERT_ONLY (owner 2026-12-22; leaning: keep rule 4 strict). Decide before 5B. Any strategy that uses a forecast also carries that forecast's trial count (owner 2026-12-22).
 - F54 [Phase 5B] Design the research memory first (governance-owned, append-only): how it relates to the trial registry and forecast ledger (one trial count, not two) and how a renamed idea is recognised. The coordinator's account is F57.
-- F56 [before 5B] Diagnostics phase: build P01-P06 as reports, with tests; no gate changes. P07 waits for universe Stage 1.
+- F56 [before 5B] Diagnostics phase: build P01-P06 as reports, with tests; no gate changes. P07 waits for universe Stage 1. BUILT 2026-12-23 (branch f56-diagnostics). Open: the owner's first run of P04 and P06 on the real lake, and whether P06 may read the forward lane.
 - F57 [5B prerequisite, with F08] Coordinator service account: no write access to budgets, gates, holdout, registry or permissions; not kst-orchestrator. It submits proposals only. Terraform plan to the owner, who applies; add it to the wall test.
 
 ### Phase 6/7 (Command Center, ops)
