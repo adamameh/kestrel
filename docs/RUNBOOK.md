@@ -324,8 +324,10 @@ The alert covers project roles only, not roles on one bucket or job.
 
 Applied 2026-12-23 22:33 New York (1 added, 0 changed, 0 destroyed). Live test PASSED the same evening:
 granted 22:41:59, email 22:42, removed 22:43:17; the final check printed nothing. An earlier grant at
-22:33:53, about 20 seconds after the apply, was removed at about 22:40; whether its email came was not recorded.
-**A new log alert may need a few minutes after the apply before it catches events: wait about 5 minutes before testing one.**
+22:33:53 was removed at about 22:40 and no email ever came for it.
+**A new log alert can miss events just after its apply:** this one missed a grant about 20 seconds after and
+caught one about 8 minutes after. Wait 10 minutes before testing a new alert, and check by hand
+(the command in step 2 below) for anything that happened in between.
 
 To repeat the live test (owner):
 ```sh
