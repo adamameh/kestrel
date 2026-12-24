@@ -31,6 +31,7 @@ from kestrel_core.market_calendar import MarketCalendar
 from kestrel_gcp.identity import subscriber_client
 from kestrel_gcp.submissions_pubsub import drain
 from kestrel_lake.forward import load_forward_policy
+from kestrel_validation import forecast_settings
 from kestrel_validation.chain_store import AppendOnlyAnchor, Objects
 from kestrel_validation.forecast_cloud import Governance, govern_pass
 from kestrel_validation.forecast_freeze import load_cuts, load_forecasters
@@ -95,11 +96,13 @@ def _ledger(
         audit=audit, calendar=calendar, inputs=inputs, fault=fault, plan=load_alpha_plan(),
         vol_cut=load_cuts(fc.CONFIG),
         approved={f.version for f in load_forecasters(fc.CONFIG)}.__contains__,
-        calendar_on=on,
+        calendar_on=on, settings_hash=forecast_settings.recorded_settings(fc.CONFIG).sha256,
+        require_settings=forecast_settings.WRITE_NEW_FORMAT,
     )  # fmt: skip
 
 
 def _govern(cfg: fc.CloudConfig, opened: Stores) -> int:
+    fc.new_settings_hash()
     with tempfile.TemporaryDirectory() as tmp:
         rc = govern_pass(Governance(
             objects=fc.forward_objects(cfg),

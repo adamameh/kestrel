@@ -270,6 +270,7 @@ def forecast_pass(  # noqa: PLR0913 - keyword-only wiring
     clock: Callable[[], datetime],
     lock_minutes: int,
     workdir: Path,
+    settings_hash: str | None = None,
 ) -> DailyReport:
     """``send`` publishes to the forecast topic. Nothing here can touch the ledger."""
     now = clock()
@@ -305,5 +306,5 @@ def forecast_pass(  # noqa: PLR0913 - keyword-only wiring
         excluded={k: frozenset(v) for k, v in ready.excluded.items()},
     )
     issue(rep, state=state, calendar=cal, session=s, inputs=ForwardInputs(workdir).history,
-          send=send, clock=clock)  # fmt: skip
+          send=send, clock=clock, settings_hash=settings_hash)  # fmt: skip
     return rep

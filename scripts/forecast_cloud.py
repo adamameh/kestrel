@@ -64,6 +64,7 @@ from kestrel_lake.snapshot import (
     publish_snapshot,
     read_manifest,
 )
+from kestrel_validation import forecast_settings
 from kestrel_validation.forecast_cloud import (
     forecast_pass,
     scoreboard_name,
@@ -146,9 +147,19 @@ def _slack(cfg: CloudConfig) -> AlertSink:
     return SlackWebhookSink(load_webhook_url(cfg.project))
 
 
+def new_settings_hash() -> str | None:
+    """What a new forecast must carry; None while only the old format is written (B1). A
+    mismatch raises, so the job stops before it does anything."""
+    if not forecast_settings.WRITE_NEW_FORMAT:
+        return None
+    return forecast_settings.check_settings(
+        CONFIG, forward_start=load_forward_policy().forward_start)  # fmt: skip
+
+
 # ------------------------------------------------------------------ jobs
 def cmd_ingest(cfg: CloudConfig) -> int:
     _assert_runs_as(cfg.ingest_sa)
+    new_settings_hash()
     objects, first = forward_objects(cfg), load_forward_policy().forward_start
     now = CLOCK.now()
     today = MarketCalendar.exchange_date(now)
@@ -181,13 +192,15 @@ def cmd_ingest(cfg: CloudConfig) -> int:
     if faults and CLOCK.now() <= lock:
         alert("bad_data", f"{today} not sealed, will retry until the lock: {faults}")
         return 1
-    m = publish_snapshot(objects, FORWARD_ROOT, today, cal, CLOCK.now())
+    m = publish_snapshot(objects, FORWARD_ROOT, today, cal, CLOCK.now(),
+                         name_feed=forecast_settings.WRITE_NEW_FORMAT)  # fmt: skip
     info("ingest", f"snapshot {m.session} {m.attempt}: {len(m.files)} files")
     return 0
 
 
 def cmd_forecast(cfg: CloudConfig, *, publish: bool) -> int:
     _assert_runs_as(cfg.forecaster_sa)
+    settings_hash = new_settings_hash()
 
     def show(raw: bytes) -> tuple[Outcome, str]:
         info("not_published", raw.decode())
@@ -198,6 +211,7 @@ def cmd_forecast(cfg: CloudConfig, *, publish: bool) -> int:
             objects=forward_objects(cfg), frozen=load_forecasters(CONFIG),
             switches=switches(cfg), send=_publish(cfg) if publish else show, clock=CLOCK.now,
             lock_minutes=load_alpha_plan().lock_minutes, workdir=Path(tmp),
+            settings_hash=settings_hash,
         )  # fmt: skip
     if rep.session is not None:
         info("forecast", f"{rep.session}: sent {rep.issued}; waiting {rep.waiting}")

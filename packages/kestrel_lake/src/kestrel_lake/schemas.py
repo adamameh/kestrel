@@ -7,15 +7,18 @@ builds bar tables).
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Final
 
 import pyarrow as pa
 
-__all__ = ["ACTION_SCHEMA", "FORWARD_FEED", "SESSION_SCHEMA", "LakeError"]
+__all__ = ["ACTION_SCHEMA", "FORWARD_FEED", "SESSION_SCHEMA", "SIP_LAG", "LakeError"]
 
 
 # The one feed of the forecasts, live and research. Never a fallback to another one.
 FORWARD_FEED: Final = "sip"
+# The free plan refuses SIP queries touching the last 15 minutes (Alpaca docs).
+SIP_LAG: Final = timedelta(minutes=16)
 
 
 class LakeError(RuntimeError):

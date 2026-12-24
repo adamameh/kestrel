@@ -12,8 +12,7 @@ from tests.validation import test_forecast_cloud as h
 from tests.validation.forecast_cloud_history import after, steps
 from tests.validation.test_guards import ROOT
 
-from kestrel_ingest.downloader import SIP_LAG
-from kestrel_lake.schemas import FORWARD_FEED
+from kestrel_lake.schemas import FORWARD_FEED, SIP_LAG
 from kestrel_lake.snapshot import read_manifest
 from kestrel_validation.forecast_daily import READY_AFTER
 

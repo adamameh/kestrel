@@ -58,6 +58,8 @@ class World:
     approved: Callable[[str], bool] = lambda _v: True
     closed: set[date] = field(default_factory=set)  # the exchange never opened (known later)
     calendar_on: date | None = None
+    settings_hash: str | None = None  # governance's own
+    require_settings: bool = False
 
     def __post_init__(self) -> None:
         self.audit = InMemoryAuditLog(self.clock)
@@ -73,6 +75,7 @@ class World:
             fault=lambda _s, d: "0 of 390 minutes present" if d in self.broken else None,
             plan=load_alpha_plan(), vol_cut=CUT,
             approved=self.is_approved, calendar_on=self.calendar_on,
+            settings_hash=self.settings_hash, require_settings=self.require_settings,
         )  # fmt: skip
 
     def learn(self, on: date, *closed: date) -> None:

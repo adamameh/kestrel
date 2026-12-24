@@ -225,6 +225,7 @@ def issue(  # noqa: PLR0913 - keyword-only wiring
     inputs: Inputs,
     send: Send,
     clock: Callable[[], datetime],
+    settings_hash: str | None = None,
 ) -> None:
     target = session_after(calendar, session).day
     cache: dict[str, DailySeries] = {}
@@ -243,7 +244,7 @@ def issue(  # noqa: PLR0913 - keyword-only wiring
             rep.waiting[f.forecaster_id] = f"{n} of {f.min_history} sessions"
             continue
         try:
-            _send_one(f, cache, send, clock, session, target, rep)
+            _send_one(f, cache, send, clock, session, target, rep, settings_hash)
         except ForecastIntegrityError:
             raise  # the ledger is broken: stop everything
         except (FitError, OSError, ValueError, RuntimeError) as exc:
@@ -254,12 +255,13 @@ def issue(  # noqa: PLR0913 - keyword-only wiring
 def _send_one(  # noqa: PLR0913, PLR0917 - internal step of issue
     f: FrozenForecaster, cache: dict[str, DailySeries], send: Send,
     clock: Callable[[], datetime], s: Session, target: date, rep: DailyReport,
+    settings_hash: str | None,
 ) -> None:  # fmt: skip
     batch = Batch(
         forecaster_id=f.forecaster_id, version=f.version, data_session=s.day,
         target_session=target, issued_at=clock(), data_cutoff=s.close_utc,
         inputs_hash={k: cache[k].data_hash() for k in f.fits},
-        values={k: f.forecast(cache[k]) for k in f.fits},
+        values={k: f.forecast(cache[k]) for k in f.fits}, settings_hash=settings_hash,
     )  # fmt: skip
     outcome, why = send(BatchMessage(actor=ACTOR, body=batch).model_dump_json().encode())
     if outcome is Outcome.REFUSED:
