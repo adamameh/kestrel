@@ -75,7 +75,8 @@ def test_freeze_init_run(clock: FakeClock, capsys: pytest.CaptureFixture[str]) -
     assert job.main(["run"]) == 0
     out = capsys.readouterr().out
     assert "resolved ['2026-12-23']" in out
-    assert "coin_flip / up: 1 days | Brier 0.2500" in out
+    assert "coin_flip / up: 1 days\n" in out
+    assert "Brier" not in out
     assert job.main(["run", "--no-download"]) == 0  # rerun: nothing new
     assert "issued nothing; resolved []" in capsys.readouterr().out
 

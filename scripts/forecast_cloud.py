@@ -247,7 +247,11 @@ def cmd_digest(cfg: CloudConfig, *, dry_run_post: bool) -> int:
         if dry_run_post:
             info("digest", f"no scoreboard for {day} yet: nothing posted")
         return 2 if dry_run_post else 0
-    text = str(json.loads(raw)["text"])
+    board = json.loads(raw)
+    if board.get("scores") != "hidden":  # written by an image that still showed them
+        info("digest", f"the scoreboard for {day} may show running scores: not posted")
+        return 2 if dry_run_post else 0
+    text = str(board["text"])
     if dry_run_post:
         text = f"*[DRY RUN] approval copy, the daily digest is not live*\n{text}"
     elif not objects.create(sent, json.dumps({"at": CLOCK.now().isoformat()}).encode()):

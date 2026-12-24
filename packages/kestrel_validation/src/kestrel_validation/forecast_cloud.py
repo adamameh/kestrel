@@ -401,7 +401,9 @@ def _decide(  # noqa: PLR0913 - internal step of govern_pass
         return
     rep.missed = missed_sessions(ledger, cal, g.first, now)
     text = g.render(ledger, rep, now)
-    body = json.dumps({"day": day.isoformat(), "text": text}, sort_keys=True).encode()
+    body = json.dumps(
+        {"day": day.isoformat(), "text": text, "scores": "hidden"}, sort_keys=True
+    ).encode()
     g.objects.create(scoreboard_name(day), body)
     g.objects.create(_state(day, "closed"), b"{}")
 

@@ -163,7 +163,8 @@ def _calibration(py: Sequence[tuple[float, float]]) -> tuple[tuple[float, float,
                  for _, b in sorted(bins.items()))  # fmt: skip
 
 
-def score(ledger: ForecastLedger) -> list[Score]:
+def score(ledger: ForecastLedger, *, counts_only: bool = False) -> list[Score]:
+    """``counts_only``: days, unresolved and excluded, and no score is computed at all."""
     closed = ledger.voided()  # the exchange never opened: as if never forecast
     batches = [b for b in ledger.batches() if b.target_session not in closed]
     res, void = ledger.resolutions(), ledger.void()
@@ -177,7 +178,7 @@ def score(ledger: ForecastLedger) -> list[Score]:
             py = [x for row in pairs.values() for x in row]
             base = Score(f.forecaster_id, f.version, t, len(pairs),
                          len(issued - set(pairs) - gone), len(hit))  # fmt: skip
-            if not py:
+            if not py or counts_only:
                 out.append(base)
             elif t == "rv":
                 out.append(Score(

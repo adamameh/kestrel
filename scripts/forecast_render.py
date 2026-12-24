@@ -1,4 +1,5 @@
-"""The forecast scoreboard as text, shared by the local rehearsal and the official job."""
+"""The forecast scoreboard as text, shared by the local rehearsal and the official job.
+Counts, job health and recorded checkpoint verdicts; never a running score."""
 
 from __future__ import annotations
 
@@ -19,15 +20,19 @@ def digest_lines(
         for c in run.tests:
             word = "yes" if c.beats_baseline else "no"
             said.setdefault((c.version, c.target), []).append(
-                f"{word} at day {run.days} (p={c.p:.4f})")  # fmt: skip
+                f"{word} at day {run.days} (mean loss {c.mean:+.4f} better, p={c.p:.4f})"
+            )
     verdict = {k: ", ".join(v) for k, v in said.items()}
     rows = [ForecastRow(
         s.forecaster_id, s.target, s.days, s.unresolved,
         rep.missed.get(s.forecaster_id, 0) + s.excluded,
-        s.brier, s.log_loss, s.hit_rate, s.base_rate, s.qlike, s.mse,
         verdict.get((s.version, s.target)),
-    ) for s in score(ledger)]  # fmt: skip
-    notes = [f"{k} is warming up ({v})" for k, v in rep.waiting.items()]
+    ) for s in score(ledger, counts_only=True)]  # fmt: skip
+    day = rep.session or MarketCalendar.exchange_date(now)
+    made = sum(b.data_session == day for b in ledger.batches())
+    lost = sum(len(m.versions) for m in ledger.missed() if m.data_session == day)
+    notes = [f"today: {made} forecasts in the ledger, {lost} missed; ledger chain ok"]
+    notes += [f"{k} is warming up ({v})" for k, v in rep.waiting.items()]
     voids = sorted(ledger.voided())
     days = f" ({', '.join(map(str, voids))})" if voids else ""
     notes.append(f"void days, exchange closed unexpectedly, never scored: {len(voids)}{days}")
@@ -38,5 +43,4 @@ def digest_lines(
                      f"{x.fault} (approved by {x.approved_by} {x.approved_on})")  # fmt: skip
     if rep.problem:
         notes.append(rep.problem)
-    day = rep.session or MarketCalendar.exchange_date(now)
     return render_forecast_digest(day, rows, notes, now, counted=counted)
