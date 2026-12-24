@@ -145,6 +145,9 @@ def test_cli_runs_three_stress_levels_on_approved_costs(tmp_path: Path) -> None:
     assert [json.loads(x)["body"]["stress"] for x in ledger[1:]] == [1, 2, 3]
     outs = sorted((tmp_path / "out").rglob("stress_*x.json"))
     assert [p.name for p in outs] == ["stress_1x.json", "stress_2x.json", "stress_3x.json"]
+    report = json.loads((outs[0].parent / "diagnostics.json").read_text())
+    assert [d["stress"] for d in report] == [1, 2, 3]
+    assert "not gates" in report[0]["note"]
     one = json.loads(outs[0].read_text())
     assert set(one["stamp"]) == {"git_sha", "spec_hash", "config_hash", "data_hash"}
     assert len(one["stamp"]["git_sha"]) >= 40

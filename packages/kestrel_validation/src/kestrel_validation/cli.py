@@ -5,7 +5,8 @@
 Both write only to the governance registry (data/trials/, fixed; not a flag).
   run              run one spec at cost stress 1x, 2x and 3x through ``run_trial``:
                    every run is recorded in the trial registry, and one JSON result
-                   per level is written under ``--out``
+                   per level is written under ``--out``, plus ``diagnostics.json``
+                   (kestrel_validation.diagnostics: reports, not gates)
 
 Moved from kestrel_backtester (Phase 4B) so no backtest can run without a trial
 record. No network, no cloud, no broker. ``run`` refuses unless the cost file is
@@ -16,6 +17,7 @@ window ends before the sealed holdout. Indicators warm up inside [start, end].
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from datetime import date
 from decimal import Decimal
@@ -29,6 +31,7 @@ from kestrel_core.risk import RiskBucketConfig
 from kestrel_core.strategy_spec import Hypothesis, StrategySpec
 from kestrel_lake.holdout import HoldoutSealedError
 from kestrel_lake.reader import calendar_source, load_actions, load_bars
+from kestrel_validation.diagnostics import diagnose, headline, per_trade
 from kestrel_validation.harness import run_trial
 from kestrel_validation.trials import RegistryRefusedError, governance_registry
 
@@ -111,6 +114,9 @@ def _run(args: argparse.Namespace) -> int:
             f"{res.stress}x: {len(res.trades)} trades, ending equity {res.ending_equity}, "
             f"trial seq {o.entry.seq} -> {out}"
         )
+        print(f"    {headline(per_trade(res.trades))}")  # noqa: T201
+    report = [diagnose(o.result, o.returns, calendar) for o in outcomes]
+    (run_dir / "diagnostics.json").write_text(json.dumps(report, sort_keys=True, indent=1) + "\n")
     fam = spec.family_id
     print(  # noqa: T201
         f"trials: family {fam} {registry.trial_count(fam)}, global {registry.trial_count()}"
