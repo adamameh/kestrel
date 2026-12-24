@@ -322,7 +322,12 @@ by itself when some services are enabled (seen 2026-12-23).
 It is step 2 of the 5A.2b section below: the command must print nothing; remove what it prints.
 The alert covers project roles only, not roles on one bucket or job.
 
-Live test of the alert - NOT YET RUN (owner; note the three times for STATUS.md):
+Applied 2026-12-23 22:33 New York (1 added, 0 changed, 0 destroyed). Live test PASSED the same evening:
+granted 22:41:59, email 22:42, removed 22:43:17; the final check printed nothing. An earlier grant at
+22:33:53, about 20 seconds after the apply, was removed at about 22:40; whether its email came was not recorded.
+**A new log alert may need a few minutes after the apply before it catches events: wait about 5 minutes before testing one.**
+
+To repeat the live test (owner):
 ```sh
 P=kestrel-agent-518402
 M=serviceAccount:340924191830-compute@developer.gserviceaccount.com

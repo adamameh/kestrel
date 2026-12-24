@@ -51,9 +51,9 @@ frozen by the owner 2026-12-22; local rehearsal passed 2026-12-23 (not counted).
   news sentiment later
 - Diagnostics phase (F56): P01-P06 built as reports, none a gate ([DECISIONS.md](DECISIONS.md)); not
   yet run on real data. P06 stays off the forward lane (owner; revisit late January 2027). P07 comes with universe Stage 1
-- **5B blockers**, built 2026-12-23, owner steps left (RUNBOOK): F03 copy done 2026-12-23
+- **5B blockers**: F60 DONE 2026-12-23 (alert applied, live test passed). F03 copy done 2026-12-23
   (nothing to copy), governance's audit-head write access is removed in code, applied only
-  with the next forecast image (RUNBOOK); F60 apply the alert (1 to add), then its live test
+  with the next forecast image (RUNBOOK)
 - 5B prerequisites: F08 tamper-proof budgets, F57 coordinator's own service account
 - 5B research memory first, then literature scout, strategy researcher, red team, research
   coordinator; backlog [HYPOTHESES.md](HYPOTHESES.md) (H-001 to H-007, none tested as a strategy)
@@ -128,7 +128,8 @@ the two (alpha per test 0.00036, 0.00107 and 0.00214).
 - **5A:** F05 real LLM client and real cost; F06 per-agent SA at runtime; F07 persist run
   state; F08 tamper-proof budgets; F41 publisher terms (5A.1); F42 licensed IV source; F53 news API terms;
   F58 corrupted snapshot.
-- **5B:** F60 default-account role alert (built; owner applies and runs the live test, RUNBOOK; blocks 5B); F09 research submits via Pub/Sub; F10 PBO replay cache; F11 forecast filters vs
+- **CI:** F61 full suite in parallel on main and nightly, target under 8 minutes (not started).
+- **5B:** F09 research submits via Pub/Sub; F10 PBO replay cache; F11 forecast filters vs
   rule 4 (owner decision); F54 research memory design; F56 diagnostics
   P01-P06; F57 coordinator account.
 - **6/7:** F12 approver identity; F13 approval view; F14 alerts audit grant; F15 where the
