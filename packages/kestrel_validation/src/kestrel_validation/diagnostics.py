@@ -11,6 +11,8 @@ written because of them is a new trial like any other.
 * P02 ``without_best``: the result without its best sessions (the best 10, and the best 1%).
   A result that vanishes rests on a few days. Removing winners always lowers it.
 * P03 ``per_trade``: expectancy and win/loss ratio beside the win rate, which says nothing alone.
+* P05 ``not_live_comparable``: the spec's volume-based indicators. History is SIP, live data
+  IEX only, so such a signal will not see live what it saw here. A flag, not a block.
 
 A value that cannot be computed is None ("n/a"), never 0.
 """
@@ -26,6 +28,7 @@ from typing import Any, Final
 
 from kestrel_backtester.engine import BacktestResult
 from kestrel_core.market_calendar import MarketCalendar, Session
+from kestrel_core.strategy_spec import StrategySpec
 from kestrel_core.trades import PaperTrade
 from kestrel_validation.stats import compounded_return, sharpe
 
@@ -122,14 +125,20 @@ def without_best(returns: Sequence[float]) -> tuple[WithoutBest, ...]:
 
 
 def diagnose(
-    result: BacktestResult, returns: Sequence[float], calendar: MarketCalendar
+    spec: StrategySpec,
+    result: BacktestResult,
+    returns: Sequence[float],
+    calendar: MarketCalendar,
 ) -> dict[str, Any]:
     """The JSON report of one run."""
+    if spec.spec_hash() != result.stamp.spec_hash:
+        raise ValueError("this result is not of this spec")
     return {
         "note": "Diagnostics only, not gates.",
         "strategy_id": result.strategy_id,
         "stress": result.stress,
         "stamp": result.stamp.as_json(),
+        "not_live_comparable": list(spec.not_live_comparable),
         "per_trade": asdict(per_trade(result.trades)),
         "by_entry_time": [asdict(b) for b in by_time_of_day(result.trades, calendar)],
         "all_days": {"sessions": len(returns), "total_return": compounded_return(returns)},

@@ -85,8 +85,9 @@ Staging: [ARCHITECTURE.md](ARCHITECTURE.md#universe-expansion-staged). All pendi
 
 ## Feed mismatch
 Live data is IEX only; history is SIP. IEX volume is a small part of the total, so a
-volume-based signal tested on SIP is not comparable live. Approved flag, not built: P05 in
-[DECISIONS.md](DECISIONS.md).
+volume-based signal tested on SIP is not comparable live. Flagged since F56
+(P05): `StrategySpec.not_live_comparable`, shown by the research CLI and in `diagnostics.json`. A
+new indicator that reads volume must join `VOLUME_KINDS` (a test checks by behaviour).
 
 ## Spec use
 - Macro values become typed spec indicators (no macro indicator exists yet).

@@ -52,6 +52,7 @@ __all__ = [
     "DAILY_KINDS",
     "MAX_PERIOD",
     "SPEC_VERSION",
+    "VOLUME_KINDS",
     "Atr",
     "AtrStop",
     "Comparison",
@@ -187,6 +188,9 @@ class ExpectedRangeLower(BaseModel):
 
 DailyIndicator = GarchVol | ExpectedRangeUpper | ExpectedRangeLower
 DAILY_KINDS: Final = (GarchVol, ExpectedRangeUpper, ExpectedRangeLower)
+# P05 (owner): indicators computed from volume. History is SIP, live data is IEX only, a
+# small part of the volume, so their values are NOT comparable live. A flag, not a block.
+VOLUME_KINDS: Final = (VwapDist,)
 
 Indicator = (
     Price
@@ -310,6 +314,11 @@ class StrategySpec(BaseModel):
         if isinstance(self.stop, AtrStop):
             out.append(Atr(period=self.stop.period))
         return out
+
+    @property
+    def not_live_comparable(self) -> tuple[str, ...]:
+        """Kinds of the volume-based indicators this spec uses (P05); empty = none."""
+        return tuple(sorted({o.kind for o in self.operands() if isinstance(o, VOLUME_KINDS)}))
 
     @property
     def uses_daily(self) -> bool:

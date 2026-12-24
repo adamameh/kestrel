@@ -6,14 +6,19 @@ import json
 import random
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
+from typing import Any, cast, get_args
 
 import pytest
+from pydantic import BaseModel
+from tests.backtester.helpers import bar
 from tests.validation.helpers import World, register, registry
 from tests.validation.synth import window_spec
 from tests.validation.test_guards import VALIDATION, _files, _imports
 
 from kestrel_core.domain_types import Direction
 from kestrel_core.market_calendar import MarketCalendar, SessionSpec, StaticCalendarSource
+from kestrel_core.signals import _make
+from kestrel_core.strategy_spec import DAILY_KINDS, VOLUME_KINDS, Indicator, Sma, StrategySpec
 from kestrel_core.trades import PaperTrade
 from kestrel_validation.diagnostics import (
     by_time_of_day,
@@ -102,8 +107,10 @@ def test_the_report_adds_up_to_the_backtest() -> None:
     register(reg)
     w = World(3, 30, drift=0.0005)
     o = w.trial(window_spec(20, 30))
+    with pytest.raises(ValueError, match="not of this spec"):
+        diagnose(window_spec(21, 30), o.result, o.returns, w.cal)
     before = reg.trial_count()
-    d = diagnose(o.result, o.returns, w.cal)
+    d = diagnose(window_spec(20, 30), o.result, o.returns, w.cal)
     assert reg.trial_count() == before  # a report is not a trial
     gain = float(o.result.ending_equity - o.result.starting_equity)
     assert sum(b["net_pnl"] for b in d["by_entry_time"]) == pytest.approx(gain)
@@ -112,6 +119,51 @@ def test_the_report_adds_up_to_the_backtest() -> None:
         float(o.result.ending_equity / o.result.starting_equity) - 1
     )
     assert json.loads(json.dumps(d, allow_nan=False)) == d
+
+
+def _uses(left: dict[str, object]) -> StrategySpec:
+    rule = {"left": left, "op": "ge", "right": {"kind": "const", "value": 0}}
+    return window_spec(20, 30, entry={"all_of": [rule]})
+
+
+def test_a_volume_based_spec_is_flagged_and_still_allowed() -> None:
+    assert window_spec(20, 30).not_live_comparable == ()
+    assert _uses({"kind": "vwap_dist"}).not_live_comparable == ("vwap_dist",)
+    rule = {"left": {"kind": "const", "value": 0}, "op": "ge", "right": {"kind": "vwap_dist"}}
+    right = window_spec(20, 30, exit={"all_of": [rule]})
+    assert right.not_live_comparable == ("vwap_dist",)  # either side, entry or exit
+    reg, _ = registry()
+    register(reg)
+    spec, w = _uses({"kind": "vwap_dist"}), World(3, 12, drift=0.0)
+    o = w.trial(spec)
+    assert diagnose(spec, o.result, o.returns, w.cal)["not_live_comparable"] == ["vwap_dist"]
+
+
+def test_every_indicator_that_reads_volume_is_on_the_list() -> None:
+    """By behaviour: the same prices with other volumes change exactly VOLUME_KINDS."""
+    members = get_args(Indicator)
+    if members and not isinstance(members[0], type):  # Annotated[A | B, ...]
+        members = get_args(members[0])
+    kinds = [k for k in members if k not in DAILY_KINDS]  # those see daily returns only
+    assert set(VOLUME_KINDS) <= set(kinds)
+    assert len(kinds) >= 10
+    t0 = datetime(2024, 1, 2, 14, 30, tzinfo=UTC)
+    rng = random.Random(1)
+    px = [Decimal(rng.randrange(9700, 10300)) / 100 for _ in range(30)]
+
+    def last(kind: type[BaseModel], volumes: list[int]) -> float | None:
+        needs = {"period": 5} if "period" in kind.model_fields else {}
+        feature = _make(cast("Any", kind(**needs)))
+        if feature is None:
+            return None  # a session clock
+        for i, (p, v) in enumerate(zip(px, volumes, strict=True)):
+            feature.update(bar(t0 + timedelta(minutes=i), p, p + 1, p - 1, p, volume=v))
+        return feature.value()
+
+    flat, uneven = [1000] * 30, [rng.randrange(1, 5000) for _ in range(30)]
+    assert last(Sma, flat) is not None
+    changed = {k for k in kinds if last(k, flat) != last(k, uneven)}
+    assert changed == set(VOLUME_KINDS)
 
 
 def test_no_module_that_judges_a_strategy_can_see_a_diagnostic() -> None:

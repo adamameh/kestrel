@@ -115,8 +115,13 @@ def _run(args: argparse.Namespace) -> int:
             f"trial seq {o.entry.seq} -> {out}"
         )
         print(f"    {headline(per_trade(res.trades))}")  # noqa: T201
-    report = [diagnose(o.result, o.returns, calendar) for o in outcomes]
+    report = [diagnose(spec, o.result, o.returns, calendar) for o in outcomes]
     (run_dir / "diagnostics.json").write_text(json.dumps(report, sort_keys=True, indent=1) + "\n")
+    if spec.not_live_comparable:
+        print(  # noqa: T201
+            f"NOT LIVE-COMPARABLE: uses volume ({', '.join(spec.not_live_comparable)}); "
+            "history is SIP, live data is IEX only"
+        )
     fam = spec.family_id
     print(  # noqa: T201
         f"trials: family {fam} {registry.trial_count(fam)}, global {registry.trial_count()}"
