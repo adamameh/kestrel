@@ -780,6 +780,36 @@ def test_governance_alerts_watch_dead_letters_and_a_stalled_drain() -> None:
     assert v["sensitive"] is True  # kept out of plan output; set only in tfvars
 
 
+def test_an_alert_watches_project_roles_given_to_default_accounts() -> None:
+    """F60. The filter is pinned whole: checked against the real 2026-12-23 log entries."""
+    b = body("google_monitoring_alert_policy", "default_account_role")
+    (cond,) = b["conditions"]
+    (matched,) = cond["condition_matched_log"]
+    delta = "protoPayload.serviceData.policyDelta.bindingDeltas"
+    members = "|".join(f"{m}[.]gserviceaccount[.]com$"
+                       for m in ("-compute@developer", "@cloudbuild", "@appspot"))  # fmt: skip
+    assert matched["filter"].replace('\\"', '"') == " AND ".join((
+        'log_id("cloudaudit.googleapis.com/activity")', 'resource.type="project"',
+        'protoPayload.methodName=~"SetIamPolicy$"', f'{delta}.action="ADD"',
+        f'{delta}.member=~"{members}"',
+    ))  # fmt: skip
+    assert "enabled" not in b
+    assert b["alert_strategy"] == [
+        {"notification_rate_limit": [{"period": "300s"}], "auto_close": "86400s"}
+    ]
+    assert b["notification_channels"] == (
+        "${google_monitoring_notification_channel.owner_email[*].name}"
+    )
+    for account, hit in {
+        "serviceAccount:1-compute@developer.gserviceaccount.com": True,
+        "serviceAccount:1@cloudbuild.gserviceaccount.com": True,
+        "serviceAccount:p@appspot.gserviceaccount.com": True,
+        "serviceAccount:service-1@gcp-sa-cloudbuild.iam.gserviceaccount.com": False,
+        "serviceAccount:kst-build@p.iam.gserviceaccount.com": False,
+    }.items():
+        assert bool(re.search(members, account)) is hit, account
+
+
 def test_no_email_address_is_committed_in_terraform() -> None:
     import re as _re  # noqa: PLC0415
 

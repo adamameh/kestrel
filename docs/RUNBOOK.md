@@ -307,6 +307,24 @@ scheduled after 2026-12-29, once soft-deleted holdout objects expire.
    Revoke both grants (below).
 9. tfvars: `wall_test = false`; plan + apply (removes research/orchestrator TokenCreator).
 
+### Default accounts must hold no project role (F60)
+Kestrel uses no default account (Compute, Cloud Build, App Engine), but Google gives them broad roles
+by itself when some services are enabled (seen 2026-12-23).
+**Repeat this check after enabling any Google service, by hand or by an apply that changes
+`google_project_service`, and whenever the alert email "default account given a project role" arrives.**
+It is step 2 of the 5A.2b section below: the command must print nothing; remove what it prints.
+The alert covers project roles only, not roles on one bucket or job.
+
+Live test of the alert - NOT YET RUN (owner; note the three times for STATUS.md):
+```sh
+P=kestrel-agent-518402
+M=serviceAccount:340924191830-compute@developer.gserviceaccount.com
+gcloud projects add-iam-policy-binding $P --condition=None --member=$M --role=roles/browser
+# wait for the email, 15 minutes at most, then remove the role in every case:
+gcloud projects remove-iam-policy-binding $P --condition=None --member=$M --role=roles/browser
+```
+Then run the check: it must print nothing. No email within 15 minutes means the test failed.
+
 ### Just-in-time impersonation: kst-governance and kst-promotion (no standing grant)
 You hold no TokenCreator on any SA. Around EVERY governance run, grant, run, revoke:
     ME="user:<your email>"

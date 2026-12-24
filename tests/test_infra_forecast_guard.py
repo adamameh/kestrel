@@ -116,7 +116,13 @@ def test_builds_run_only_as_kst_build_and_deploy_nothing() -> None:
         {"condition": [{"age": 30}], "action": [{"type": "Delete"}]}
     ]
     assert f"/{repo['repository_id']}/forecast" in cb["substitutions"]["_IMAGE"]
-    everything = tf_text() + (IMAGE / "cloudbuild.yaml").read_text()
+    # The one place that may name default accounts: the filter of the alert that watches
+    # them (F60, pinned whole in test_infra_guard.py). An alert grants nothing.
+    tf = tf_text()
+    watched = [x for x in tf.splitlines() if "policyDelta.bindingDeltas.member=~" in x]
+    assert len(watched) == 1
+    assert watched[0].strip().startswith('filter = "log_id(')
+    everything = tf.replace(watched[0], "") + (IMAGE / "cloudbuild.yaml").read_text()
     for default in ("compute@developer", "@cloudbuild.gserviceaccount.com", "gcp-sa-cloudbuild"):
         assert default not in everything, default
 

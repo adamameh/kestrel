@@ -360,6 +360,37 @@ resource "google_monitoring_alert_policy" "submissions_drain_behind" {
   depends_on            = [google_project_service.apis]
 }
 
+# A default account (Compute, Cloud Build, App Engine) was given a project role (F60).
+# Google grants these itself when a service is enabled, as on 2026-12-23: Editor could
+# have changed the govern job. Those grants are in the Admin Activity log, always on.
+# "ADD" and the account may come from two changes of one request: at worst one email too many.
+resource "google_monitoring_alert_policy" "default_account_role" {
+  display_name = "Kestrel: default account given a project role"
+  combiner     = "OR"
+
+  conditions {
+    display_name = "project role added to a default account"
+    condition_matched_log {
+      filter = "log_id(\"cloudaudit.googleapis.com/activity\") AND resource.type=\"project\" AND protoPayload.methodName=~\"SetIamPolicy$\" AND protoPayload.serviceData.policyDelta.bindingDeltas.action=\"ADD\" AND protoPayload.serviceData.policyDelta.bindingDeltas.member=~\"-compute@developer[.]gserviceaccount[.]com$|@cloudbuild[.]gserviceaccount[.]com$|@appspot[.]gserviceaccount[.]com$\""
+    }
+  }
+
+  alert_strategy {
+    notification_rate_limit {
+      period = "300s"
+    }
+    auto_close = "86400s"
+  }
+
+  documentation {
+    mime_type = "text/markdown"
+    content   = "A default account was given a project role. Kestrel uses none of them. Run the default-accounts check in docs/RUNBOOK.md and remove the role."
+  }
+
+  notification_channels = google_monitoring_notification_channel.owner_email[*].name
+  depends_on            = [google_project_service.apis]
+}
+
 # Data-access audit logs for Cloud Storage (owner, 4E). Project wide by necessity.
 resource "google_project_iam_audit_config" "storage_data_access" {
   project = var.project_id

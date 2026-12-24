@@ -127,7 +127,7 @@ the two (alpha per test 0.00036, 0.00107 and 0.00214).
 - **5A:** F05 real LLM client and real cost; F06 per-agent SA at runtime; F07 persist run
   state; F08 tamper-proof budgets; F41 publisher terms (5A.1); F42 licensed IV source; F53 news API terms;
   F58 corrupted snapshot.
-- **5B:** F60 default-account role alert (blocks 5B); F09 research submits via Pub/Sub; F10 PBO replay cache; F11 forecast filters vs
+- **5B:** F60 default-account role alert (built; owner applies and runs the live test, RUNBOOK; blocks 5B); F09 research submits via Pub/Sub; F10 PBO replay cache; F11 forecast filters vs
   rule 4 (owner decision); F54 research memory design; F56 diagnostics
   P01-P06; F57 coordinator account.
 - **6/7:** F12 approver identity; F13 approval view; F14 alerts audit grant; F15 where the
