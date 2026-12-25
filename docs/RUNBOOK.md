@@ -190,6 +190,8 @@ messages on Pub/Sub; the governance job's `drain` runs them (below).
 - From the main checkout, read-only, pre-holdout data, no trial spent:
   `uv run python -m kestrel_validation.references` (buy-and-hold and 50/200 crossover, before costs;
   `--start`, `--end`) and `uv run python -m kestrel_validation.band_touch`.
+  `uv run python -m kestrel_validation.loss_diagnostics` gives per-day QLIKE, power, bias, ageing and the
+  decay limits (docs/FORECAST_RULES.md); `--recorded` uses the committed reports only.
 
 ### Sealed holdout
 - Every lake date on or after `holdout_start` in `config/governance/holdout.json` (2025-06-18, frozen) is sealed. Research readers raise or clip, and `run_trial` refuses bars dated there. Only the promotion job (4D) reads it, once per candidate, through `kestrel_validation.promotion.open_holdout`.
@@ -495,6 +497,40 @@ export KESTREL_MODE=paper KESTREL_GCP_PROJECT_ID=$P
     image brings the known govern FAIL back; the daily jobs do not use audit-head.
 - **Roll back**: the previous digest in tfvars; plan, apply. Never clear the digest: that plans to
   delete the jobs, and deletion protection stops it halfway.
+- **Hard stops** (each stops before a forecast is locked, emails, and is the reason of the missed entry):
+  `wrong_feed` or `incomplete_data` (`bad_snapshot`, `bad_data` emails), `settings_mismatch`,
+  `out_of_range`, `rejected`, `chain_broken`. The reason waits in `state/<day>/stopped.json`. With a broken
+  chain nothing can be entered: repair it first, and the next govern run records the miss.
+  A sealed snapshot is never replaced; if one is bad, ingest stops too (next entry).
+- **Bad sealed snapshot** (`bad_snapshot` on its own day, then `ingest_stuck` every day it lasts, weekends
+  included). An unreadable manifest shows as `job_failed` naming it, until a newer calendar is stored.
+  Nothing new is sealed and each session is a missed one until you act. Never overwrite or delete the
+  snapshot, its files or its manifest.
+  1. Note the session and the reason in the email: `feed is ...`, `... is missing or changed`, or
+     `manifest ... is invalid`. A changed file means somebody or something wrote to a create-only bucket:
+     look at who may write there before going on.
+     `gcloud storage ls -L gs://$P-kestrel-forward/snapshots/<day>.json` shows when it was created.
+  2. Halt if you do not know the cause: `kill_switch.py halt --scope forecasting --reason "..."`.
+  3. Add the session to `config/governance/bad_snapshots.json`, commit, and get CI green:
+     `{"session": "<day>", "reason": "...", "approved_by": "adam", "approved_on": "<today>"}`
+  4. Build and deploy that commit (docs/deploy-audit-fixes.md, one image), not from 13:00 to 17:59 New York.
+  5. The next ingest starts from the newest snapshot not listed and downloads the missing days again. Check
+     that a new `snapshots/<today>.json` exists, that no `ingest_stuck` email came, and resume the switch.
+  6. The lost days stay missed. Their sessions are still scored for forecasts made earlier.
+- **The govern log line**: `pass complete: accepted N, rejected N, missed N, scored N, chain ok`.
+  `idle, chain not read` is normal outside the window. Every rejection is a WARNING with its reason, and
+  each pass with one also sends a `forecast_rejected` alert with all of them and fails, so a second email
+  policy sees it. The alert policy emails on `kestrel_alert`, never on severity, and sends at most one
+  email per 5 minutes: with several alerts at once, read the log or `scripts.ledger_check` for the rest.
+- **Settings mismatch**: a setting in code or config differs from the reviewed
+  `config/governance/forecast_settings.json`. Find out which change did it. Edit the file only as an
+  owner decision, in the same commit as that change.
+- **Image order**: deploy B1, then B2 (docs/DECISIONS.md, 2026-12-24). After B2 has run, roll back to B1
+  at most: older images cannot read its records and would call the ledger broken. Change images only
+  outside the window from the close to 60 minutes after it, so no forecast is waiting in the queue.
+- **Look at the ledger yourself**: `uv run python -m scripts.ledger_check` (`--day YYYY-MM-DD` for another
+  session). Read-only, your own login. Prints chain status, entry count, accepted, missed and rejected
+  with the reason; never values or scores.
 - **Checkpoint missing after a crash** (F47; every govern run fails): `forecast-verify` prints the
   sequence number and hash. Check that entry, then
   `run govern scripts.governance_job,forecast-repair,--seq,N,--hash,H`. It can only add the one

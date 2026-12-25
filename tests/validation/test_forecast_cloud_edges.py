@@ -29,6 +29,7 @@ from kestrel_core.market_calendar import CalendarSnapshot, SessionSpec
 from kestrel_lake.forward import load_forward_policy
 from kestrel_lake.snapshot import fetch_snapshot, publish_snapshot, read_manifest
 from kestrel_validation.forecast_data import ForwardInputs
+from kestrel_validation.forecast_settings import recorded_settings
 
 c = h.c  # the fixture
 D1, D2, D3, D4 = h.D1, h.D2, h.D3, h.D4
@@ -131,11 +132,11 @@ def test_both_jobs_stop_exactly_at_the_lock(
 
     restore(c, sent)
     c.at(day, 60 + 1 / 60)
-    assert c.run("govern") == 0
+    assert c.run("govern") == 1
     assert c.queue == []  # refused, not kept
     assert sum(b["data_session"] == str(day) for b in c.of("batch")) == 0
     assert [(m["data_session"], m["reason"]) for m in c.of("missed")] == [(str(day), "late")]
-    assert h.alerts(capsys) == ["missed"]
+    assert h.alerts(capsys) == ["forecast_rejected", "missed"]
 
 
 @pytest.mark.slow
@@ -148,6 +149,8 @@ def test_the_clock_change_moves_the_lock(
     policy = load_forward_policy().model_copy(update={"forward_start": days[0]})
     monkeypatch.setattr(job, "load_forward_policy", lambda: policy)  # keeps the download small
     monkeypatch.setattr(forecast_govern, "load_forward_policy", lambda: policy)
+    known = recorded_settings(job.CONFIG).sha256  # the moved start is this test's own
+    monkeypatch.setattr(job, "new_settings_hash", lambda: known)
     c.alpaca.sessions = dict.fromkeys((*days, date(2027, 3, 16)), ("09:30", "16:00"))
 
     def at(day: date, minutes: float, cmd: str) -> None:
@@ -163,12 +166,12 @@ def test_the_clock_change_moves_the_lock(
     assert len(c.queue) == 2
     capsys.readouterr()
     c.clock.set(datetime(2027, 3, 15, 21, 0, 1, tzinfo=UTC))  # in time by winter's clock
-    assert c.run("govern") == 0
+    assert c.run("govern") == 1
     assert [(m["data_session"], m["reason"]) for m in c.of("missed")] == [(str(after_), "late")]
     cutoffs = {b["data_session"]: b["data_cutoff"] for b in c.of("batch")}
     assert cutoffs[str(before)] == "2027-03-12T21:00:00Z"
     assert str(after_) not in cutoffs
-    assert h.alerts(capsys) == ["missed"]
+    assert h.alerts(capsys) == ["forecast_rejected", "missed"]
 
 
 # ------------------------------------------------------------------ cannot be read: fail closed
@@ -189,10 +192,10 @@ def test_a_kill_switch_that_becomes_unreadable_mid_drain_refuses_the_rest(
     monkeypatch.setattr(c.ledger, "create", create)
     capsys.readouterr()
     c.at(D2, 33)
-    assert c.run("govern") == 0
+    assert c.run("govern") == 1
     assert len(c.of("batch")) == 1
     assert c.queue == []
-    assert h.alerts(capsys) == ["halted"]
+    assert h.alerts(capsys) == ["halted", "forecast_rejected"]
 
 
 def test_an_unreadable_kill_switch_means_nothing_is_done_or_sent(
@@ -207,9 +210,9 @@ def test_an_unreadable_kill_switch_means_nothing_is_done_or_sent(
     assert c.run("forecast") == 0
     assert c.queue == queued  # nothing more was sent
     c.at(D2, 33)
-    assert c.run("govern") == 0
+    assert c.run("govern") == 1
     assert (c.queue, c.of("batch")) == ([], [])
-    assert h.alerts(capsys) == ["halted"]
+    assert h.alerts(capsys) == ["halted", "forecast_rejected"]
     steps(c, D2, (63, "govern"), (69, "digest"))
     assert c.posts == []
 
@@ -241,8 +244,11 @@ def test_a_corrupt_stored_object_stops_the_job_and_alerts(
             capsys.readouterr()
             c.at(D2, 26)
             assert c.run(cmd) == 1, (name, cmd)
-            assert h.alerts(capsys) == ["job_failed"], (name, cmd)
-            assert (c.ledger.data, set(c.forward.data), c.queue) == (good.ledger, keys, [])
+            own = (name, cmd) == (data_file, "govern")  # named, and kept as the day's reason
+            assert h.alerts(capsys) == ["bad_snapshot" if own else "job_failed"], (name, cmd)
+            new = {f"state/{D2}/stopped.json", f"state/{D2}/alerted-bad_snapshot.json"}
+            assert set(c.forward.data) == keys | (new if own else set())
+            assert (c.ledger.data, c.queue) == (good.ledger, [])
 
 
 def test_a_corrupt_stored_calendar_decides_nothing(

@@ -33,7 +33,9 @@ from pydantic import (
     ConfigDict,
     Field,
     JsonValue,
+    SerializerFunctionWrapHandler,
     ValidationError,
+    model_serializer,
     model_validator,
 )
 
@@ -46,6 +48,7 @@ from kestrel_lake.holdout import load_policy
 from kestrel_models.base import DailySeries, FitError
 from kestrel_models.forecaster import FrozenForecaster, Target
 from kestrel_validation.chain_store import HeadAnchor, ObjectChainStore, Objects
+from kestrel_validation.forecast_limits import LIMITS
 
 __all__ = [
     "REFERENCES",
@@ -183,6 +186,15 @@ class Batch(BaseModel):
     data_cutoff: AwareDatetime
     inputs_hash: dict[str, str] = Field(min_length=1)
     values: dict[str, dict[Target, float]] = Field(min_length=1)  # symbol -> target -> value
+    # forecast_settings.py. Entries made before it existed have none, and still verify.
+    settings_hash: str | None = Field(default=None, pattern=_HEX)
+
+    @model_serializer(mode="wrap")
+    def _old_format_without_it(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        out: dict[str, Any] = handler(self)
+        if self.settings_hash is None:
+            del out["settings_hash"]
+        return out
 
     @model_validator(mode="after")
     def _check(self) -> Self:
@@ -240,7 +252,9 @@ class CheckpointRun(BaseModel):
     tests: tuple[CheckpointTest, ...] = Field(min_length=1)
 
 
-MissedReason = Literal["halted", "no_data", "late"]
+# The first three are the old format; the others are written only from B2 on.
+MissedReason = Literal["halted", "no_data", "late", "rejected", "wrong_feed", "incomplete_data",
+                       "settings_mismatch", "out_of_range", "chain_broken"]  # fmt: skip
 
 
 class Missed(BaseModel):
@@ -365,14 +379,19 @@ class ForecastLedger:
         vol_cut: dict[str, float],
         approved: Callable[[str], bool],
         calendar_on: date | None = None,
+        settings_hash: str | None = None,
+        require_settings: bool = False,
     ) -> None:
         """``calendar_on``: the exchange date the calendar was fetched (None: a local
         rehearsal, which can void nothing). ``approved(version)``: is this exact version
-        one the owner reviewed in git?"""
+        one the owner reviewed in git? ``settings_hash``: governance's own; a new batch with
+        another one is refused, and one without any if ``require_settings``. Entries already
+        in the ledger are never compared with it."""
         self._store, self._anchor, self._clock = store, anchor, clock
         self._audit, self._cal, self._inputs, self._fault = audit, calendar, inputs, fault
         self.plan, self.vol_cut, self._approved = plan, dict(vol_cut), approved
         self.calendar_on = calendar_on
+        self._settings_hash, self._require_settings = settings_hash, require_settings
 
     # ------------------------------------------------------------- reading
     def entries(self) -> list[ForecastEntry]:
@@ -509,10 +528,17 @@ class ForecastLedger:
         lock = None if s is None else s.close_utc + timedelta(minutes=self.plan.lock_minutes)
         return self._append(actor, "batch", batch, check, lock)
 
+    def _check_settings(self, b: Batch) -> None:
+        if b.settings_hash is None and self._require_settings:
+            raise ForecastRefused("settings mismatch: the forecast names no settings")
+        if b.settings_hash is not None and b.settings_hash != self._settings_hash:
+            raise ForecastRefused("settings mismatch: made under other settings")
+
     def _check_batch(self, cur: Sequence[ForecastEntry], b: Batch, now: datetime) -> None:
         f = _versions(cur).get(b.version)
         if f is None or f.forecaster_id != b.forecaster_id:
             raise ForecastRefused("unregistered forecaster version")
+        self._check_settings(b)
         s = self._session(b.data_session)
         if s is None:
             raise ForecastRefused(f"{b.data_session} is not a known session")
@@ -529,10 +555,16 @@ class ForecastLedger:
             raise ForecastRefused("this version already forecast that session")
         if set(b.values) != set(f.fits) or any(set(v) != set(f.targets) for v in b.values.values()):
             raise ForecastRefused("a batch must cover every registered symbol and target")
+        self._check_values(cur, f, b)
+
+    def _check_values(self, cur: Sequence[ForecastEntry], f: FrozenForecaster, b: Batch) -> None:
         for sym, claimed in b.inputs_hash.items():
             series = self._inputs(sym, b.data_session, _excluded(cur).get(sym, ()))
             if series.data_hash() != claimed:
                 raise ForecastRefused(f"{sym}: inputs_hash differs from governance's inputs")
+            wrong = LIMITS.problem(series) or LIMITS.forecast_problem(sym, b.values[sym])
+            if wrong is not None:
+                raise ForecastRefused(f"out of range: {wrong}")
             # The numbers must be the registered model's own. Anything else is another,
             # uncounted forecaster (or a sabotaged baseline) under a registered name.
             try:

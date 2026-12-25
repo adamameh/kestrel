@@ -307,11 +307,14 @@ def test_a_governance_pass_killed_before_any_write_converges_on_rerun(
         _later(c, 60)
         assert c.run("govern") == 0, n  # and once more changes nothing
         assert _content(c) == want, n
-        assert set(c.forward.data) == files, n
+        extra = set(c.forward.data) - files  # a torn ledger is noted as the day's reason
+        assert files <= set(c.forward.data), n
+        assert all(k.endswith("/stopped.json") for k in extra), n
+        assert not extra or torn, n
         assert c.queue == [], n
         seen = h.alerts(capsys)
         assert set(expected) <= set(seen), (n, seen)  # repeated is fine, lost is not
-        assert set(seen) <= {*expected, "job_failed"}, (n, seen)
+        assert set(seen) <= {*expected, "job_failed", "chain_broken"}, (n, seen)
         n += 1
     assert n >= 3, n  # the sweep really killed something
     assert torn >= 1  # including a kill between an entry and its checkpoint

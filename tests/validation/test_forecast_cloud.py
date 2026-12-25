@@ -255,7 +255,7 @@ def test_a_halt_stops_forecasts_records_the_day_and_alerts(
     assert c.queue == []  # refused, not kept for later
     c.at(D3, 63)
     c.run("govern")
-    assert alerts(capsys) == ["halted", "missed"]
+    assert alerts(capsys) == ["halted", "forecast_rejected", "missed"]
     (m,) = c.of("missed")
     assert (m["data_session"], m["reason"], len(m["versions"])) == (str(D3), "halted", 2)
     assert {b["data_session"] for b in c.of("batch")} == {str(D2)}
@@ -390,7 +390,7 @@ def test_forged_forecasts_from_the_topic_are_refused(c: Cloud) -> None:
         v["up"] = 0.9
     c.queue = [json.dumps(msg).encode(), b"not json"]
     c.at(D2, 33)
-    assert c.run("govern") == 0
+    assert c.run("govern") == 1
     assert c.of("batch") == []
     refused = [e.outcome for e in c.audit.entries() if e.outcome.startswith("refused")]
     assert len(refused) == 2
@@ -425,7 +425,7 @@ def test_a_crash_closes_the_ledger_until_the_owner_repairs_it(
     c.at(D2, 23)
     capsys.readouterr()
     assert c.run("govern") == 1
-    assert alerts(capsys) == ["job_failed"]
+    assert alerts(capsys) == ["chain_broken"]
     assert c.run("verify") == 1
     assert "checkpoint_missing" in capsys.readouterr().out
     assert c.run("repair", "--seq", str(n), "--hash", "0" * 64) == 2
@@ -541,10 +541,10 @@ def test_a_message_with_an_impossible_date_is_refused_and_the_rest_go_on(
         bad["body"]["data_session"] = day
         c.queue.insert(0, json.dumps(bad).encode())
     c.at(D2, 33)
-    assert c.run("govern") == 0
+    assert c.run("govern") == 1
     assert c.queue == []
     assert len(c.of("batch")) == 2
-    assert alerts(capsys) == []
+    assert alerts(capsys) == ["forecast_rejected"]
 
 
 @pytest.mark.slow

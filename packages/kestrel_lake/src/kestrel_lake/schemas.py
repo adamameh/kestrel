@@ -7,15 +7,26 @@ builds bar tables).
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Final
 
 import pyarrow as pa
 
-__all__ = ["ACTION_SCHEMA", "SESSION_SCHEMA", "LakeError"]
+__all__ = ["ACTION_SCHEMA", "FORWARD_FEED", "SESSION_SCHEMA", "SIP_LAG", "LakeError", "WrongFeed"]
+
+
+# The one feed of the forecasts, live and research. Never a fallback to another one.
+FORWARD_FEED: Final = "sip"
+# The free plan refuses SIP queries touching the last 15 minutes (Alpaca docs).
+SIP_LAG: Final = timedelta(minutes=16)
 
 
 class LakeError(RuntimeError):
     """The lake on disk is inconsistent with the request (e.g. feed mismatch)."""
+
+
+class WrongFeed(LakeError):  # noqa: N818 - a refusal
+    """A snapshot is not proven to be from ``FORWARD_FEED``."""
 
 
 ACTION_SCHEMA: Final = pa.schema(

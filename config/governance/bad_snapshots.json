@@ -1,0 +1,4 @@
+{
+ "rule": "Sealed snapshots that ingest must not build on. The owner adds a session here after a bad_snapshot or ingest_stuck email (docs/RUNBOOK.md, Bad sealed snapshot). The snapshot itself stays where it is: nothing is overwritten or deleted.",
+ "snapshots": []
+}

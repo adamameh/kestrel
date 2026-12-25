@@ -1,4 +1,4 @@
-# Status (2026-12-23)
+# Status (2026-12-24)
 
 ## Current phase
 4E, governance on IAM. Steps 0-6 done 2026-12-22. **Steps 7-9 (research lake read + wall
@@ -7,6 +7,23 @@ test) are scheduled after 2026-12-29**, once soft-deleted holdout objects expire
 frozen by the owner 2026-12-22; local rehearsal passed 2026-12-23 (not counted).
 **5A.2b** official jobs on Cloud Run: branch `phase-5a2b-official`, **live since 2026-12-23
 19:10 New York**; Slack digest still paused; live state below. Trading is paper only; nothing trades.
+
+## Audit fixes (branch `audit-fixes`, 2026-12-24; NOT merged, NOT deployed)
+Findings and decisions: [audit-2026-12-24.md](audit-2026-12-24.md). Rules: [FORECAST_RULES.md](FORECAST_RULES.md).
+- **Built**: rules F and G; frozen-output test; research diagnostics; named feed; hashed settings (B1, then
+  B2); hard stops with reasons and alerts; hidden scores; `scripts/ledger_check.py`; trial drafts
+  ([drafts](drafts/forecast-trials-2026-12.md)). The frozen forecasters' outputs and hashes are unchanged.
+- **Tested** with made-up data: every hard stop, Dec 24 to Dec 29 across B1 and B2 and back, and today's
+  deployed code (`7facca6`) and B1's own code (`23364e5`) reading the records they must be able to read.
+- **Not tested**: anything on Google Cloud, the real ledger, real bars. The full diagnostics run on
+  the research lake has not been made, so the bias, the decay limits and the FAIL line have no numbers yet.
+- **Not built**: the holdout path and the governance check of the decay limits.
+- **Risks**: until the new image runs, the deployed one writes running scores to `scoreboard/` from
+  2026-12-29. After B2 has run, never go back past B1. A bad sealed snapshot also stops later ingests.
+- **Added after the owner's review**: every rejection emails; a bad sealed snapshot alerts daily and can be
+  skipped by an owner list; diagnostics refuse sealed days and report power at the live checkpoints.
+- **Next (owner)**: [deploy-audit-fixes.md](deploy-audit-fixes.md), B1 then the branch head, both before
+  13:00 New York on 2026-12-29; run `uv run python -m kestrel_validation.loss_diagnostics`.
 
 ## 5A.2b live state (2026-12-23, reported by the owner)
 - Apply 1 done (30 added) and apply 2 done (12 added); 0 changed, 0 destroyed in both.

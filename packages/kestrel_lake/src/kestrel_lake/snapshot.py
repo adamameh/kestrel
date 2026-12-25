@@ -7,11 +7,16 @@ and governance read exactly the same bytes, and an interrupted attempt is just u
 files. ``snapshots/calendar-{day}.json`` is the exchange calendar as fetched on ``day``,
 stored even when the market is closed. The manifest carries every file's SHA-256
 (checked on download) and the exchange calendar, because only ingest holds the Alpaca keys.
+
+Every snapshot is checked for the SIP feed before it is sealed and before it is used. The
+lake's own ``manifest.json`` inside it always names the feed; the snapshot manifest may too.
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
+from collections.abc import Collection, Iterator
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from pathlib import Path, PurePosixPath
@@ -26,12 +31,13 @@ from kestrel_core.market_calendar import (
     SessionSpec,
     StaticCalendarSource,
 )
-from kestrel_lake.schemas import LakeError
+from kestrel_lake.schemas import FORWARD_FEED, LakeError, WrongFeed
 
 __all__ = [
     "KnownCalendar",
     "SnapshotManifest",
     "SnapshotObjects",
+    "check_snapshot",
     "fetch_snapshot",
     "has_calendar",
     "latest_calendar",
@@ -42,6 +48,7 @@ __all__ = [
 ]
 
 PREFIX: Final = "snapshots/"
+LAKE_MANIFEST: Final = "manifest.json"  # written by the downloader, one of the files
 SEARCH_DAYS: Final = 120  # as long as a stored calendar reaches ahead (ingest)
 _FROZEN = ConfigDict(frozen=True, extra="forbid")
 
@@ -76,6 +83,8 @@ class SnapshotManifest(_WithCalendar):
     session: date
     attempt: str = Field(pattern=r"^[0-9TZ]{8,32}$")
     files: dict[str, str] = Field(min_length=1)  # relative path -> sha256
+    # Absent in snapshots sealed before 2026-12-24 code: the lake's manifest decides alone.
+    feed: str | None = None
 
 
 class StoredCalendar(_WithCalendar):
@@ -157,21 +166,42 @@ def read_manifest(objects: SnapshotObjects, day: date) -> SnapshotManifest | Non
 
 
 def latest_manifest(
-    objects: SnapshotObjects, day: date, search_days: int = SEARCH_DAYS
+    objects: SnapshotObjects,
+    day: date,
+    search_days: int = SEARCH_DAYS,
+    *,
+    skip: Collection[date] = (),
 ) -> SnapshotManifest | None:
-    """The newest snapshot dated on or before ``day``, at most ``search_days`` back."""
+    """The newest snapshot dated on or before ``day``, at most ``search_days`` back.
+    ``skip``: snapshots the owner has declared bad; they are not even read."""
     for i in range(search_days + 1):
-        m = read_manifest(objects, day - timedelta(days=i))
+        d = day - timedelta(days=i)
+        if d in skip:
+            continue
+        m = read_manifest(objects, d)
         if m is not None:
             return m
     return None
 
 
-def publish_snapshot(
-    objects: SnapshotObjects, root: Path, day: date, calendar: CalendarSnapshot, now: datetime
-) -> SnapshotManifest:
+def _require_feed(what: str, lake_manifest: bytes | None) -> None:
+    try:
+        feed = None if lake_manifest is None else json.loads(lake_manifest)["feed"]
+    except (ValueError, KeyError, TypeError) as exc:
+        raise WrongFeed(f"{what}: {LAKE_MANIFEST} does not name a feed") from exc
+    if feed != FORWARD_FEED:
+        raise WrongFeed(f"{what}: feed is {feed!r}, not {FORWARD_FEED!r}")
+
+
+def publish_snapshot(  # noqa: PLR0913 - one call seals one snapshot
+    objects: SnapshotObjects, root: Path, day: date, calendar: CalendarSnapshot, now: datetime,
+    *, name_feed: bool = False,
+) -> SnapshotManifest:  # fmt: skip
     """Upload ``root`` and seal it with the manifest. If another run sealed this session
-    first, its manifest is returned and ours is unused."""
+    first, its manifest is returned and ours is unused. ``name_feed`` writes the ``feed``
+    field, which code before 2026-12-24 cannot read."""
+    inner = root / LAKE_MANIFEST
+    _require_feed(f"snapshot {day} not sealed", inner.read_bytes() if inner.exists() else None)
     attempt = f"{ensure_utc(now):%Y%m%dT%H%M%S%fZ}"
     files = {}
     for p in sorted(root.rglob("*")):
@@ -184,9 +214,9 @@ def publish_snapshot(
     m = SnapshotManifest(
         session=day, created_at=ensure_utc(now), attempt=attempt, files=files,
         calendar_start=calendar.covered_start, calendar_end=calendar.covered_end,
-        sessions=_specs(calendar),
+        sessions=_specs(calendar), feed=FORWARD_FEED if name_feed else None,
     )  # fmt: skip
-    if objects.create(_manifest_name(day), m.model_dump_json().encode()):
+    if objects.create(_manifest_name(day), m.model_dump_json(exclude_none=True).encode()):
         return m
     won = read_manifest(objects, day)
     if won is None:
@@ -194,17 +224,37 @@ def publish_snapshot(
     return won
 
 
-def fetch_snapshot(objects: SnapshotObjects, m: SnapshotManifest, dest: Path) -> None:
-    """Download into the empty directory ``dest``; every byte must match the manifest."""
-    if dest.exists() and any(dest.iterdir()):
-        raise LakeError(f"{dest} is not empty")
-    for rel, sha in m.files.items():
+def _verified(objects: SnapshotObjects, m: SnapshotManifest) -> Iterator[tuple[str, bytes]]:
+    """Every file of the snapshot, checked. Paths and feed are checked before the first."""
+    for rel in m.files:
         parts = PurePosixPath(rel)
         if parts.is_absolute() or ".." in parts.parts or "\\" in rel:
             raise LakeError(f"unsafe path in snapshot manifest: {rel!r}")
+    if m.feed is not None and m.feed != FORWARD_FEED:
+        raise WrongFeed(f"snapshot {m.session}: feed is {m.feed!r}, not {FORWARD_FEED!r}")
+    inner = objects.read(_file_name(m.session, m.attempt, LAKE_MANIFEST))
+    if inner is None or hashlib.sha256(inner).hexdigest() != m.files.get(LAKE_MANIFEST):
+        raise LakeError(f"snapshot {m.session}: {LAKE_MANIFEST} is missing or changed")
+    _require_feed(f"snapshot {m.session}", inner)
+    for rel, sha in m.files.items():
         data = objects.read(_file_name(m.session, m.attempt, rel))
         if data is None or hashlib.sha256(data).hexdigest() != sha:
             raise LakeError(f"snapshot {m.session}: {rel} is missing or changed")
-        path = dest / parts
+        yield rel, data
+
+
+def check_snapshot(objects: SnapshotObjects, m: SnapshotManifest) -> None:
+    """Raise what ``fetch_snapshot`` would, and write nothing."""
+    for _ in _verified(objects, m):
+        pass
+
+
+def fetch_snapshot(objects: SnapshotObjects, m: SnapshotManifest, dest: Path) -> None:
+    """Download into the empty directory ``dest``; every byte must match the manifest, and
+    nothing is written unless the snapshot is SIP."""
+    if dest.exists() and any(dest.iterdir()):
+        raise LakeError(f"{dest} is not empty")
+    for rel, data in _verified(objects, m):
+        path = dest / PurePosixPath(rel)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)

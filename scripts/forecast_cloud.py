@@ -24,12 +24,12 @@ import json
 import sys
 import tempfile
 from collections.abc import Callable, Sequence
-from datetime import timedelta
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, Final
 
 from google.cloud import storage  # type: ignore[attr-defined]  # no py.typed
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from scripts import forecast_access
 
 from kestrel_alerts.slack import AlertSink, SlackWebhookSink, load_webhook_url
@@ -54,6 +54,7 @@ from kestrel_ingest.alpaca_http import ReadOnlyAlpacaClient
 from kestrel_ingest.credentials import load_data_credentials
 from kestrel_ingest.downloader import run_download
 from kestrel_lake.forward import FORWARD_ROOT, load_forward_policy
+from kestrel_lake.schemas import FORWARD_FEED
 from kestrel_lake.snapshot import (
     SnapshotObjects,
     fetch_snapshot,
@@ -63,6 +64,7 @@ from kestrel_lake.snapshot import (
     publish_snapshot,
     read_manifest,
 )
+from kestrel_validation import forecast_settings
 from kestrel_validation.forecast_cloud import (
     forecast_pass,
     scoreboard_name,
@@ -92,6 +94,27 @@ class CloudConfig(BaseModel):
     alerts_sa: str
 
 
+class _BadSnapshot(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    session: date
+    reason: str = Field(min_length=1)
+    approved_by: str = Field(min_length=1)
+    approved_on: date
+
+
+class _BadSnapshots(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    rule: str
+    snapshots: tuple[_BadSnapshot, ...]
+
+
+def bad_snapshots() -> frozenset[date]:
+    """Sessions whose sealed snapshot the owner declared bad. No default: a missing or
+    invalid file fails the job."""
+    raw = (CONFIG / "governance" / "bad_snapshots.json").read_text()
+    return frozenset(x.session for x in _BadSnapshots.model_validate_json(raw).snapshots)
+
+
 def load_config() -> CloudConfig:
     return CloudConfig.model_validate_json((CONFIG / "forecast_cloud.json").read_text())
 
@@ -109,6 +132,10 @@ def alert(kind: str, message: str) -> None:
 
 def info(event: str, message: str) -> None:
     _log({"severity": "INFO", "kestrel_event": event, "message": scrub(message)[:2000]})
+
+
+def warn(event: str, message: str) -> None:
+    _log({"severity": "WARNING", "kestrel_event": event, "message": scrub(message)[:500]})
 
 
 # ------------------------------------------------------------------ cloud wiring (faked in tests)
@@ -145,9 +172,19 @@ def _slack(cfg: CloudConfig) -> AlertSink:
     return SlackWebhookSink(load_webhook_url(cfg.project))
 
 
+def new_settings_hash() -> str | None:
+    """What a new forecast must carry; None while only the old format is written (B1). A
+    mismatch raises, so the job stops before it does anything."""
+    if not forecast_settings.WRITE_NEW_FORMAT:
+        return None
+    return forecast_settings.check_settings(
+        CONFIG, forward_start=load_forward_policy().forward_start)  # fmt: skip
+
+
 # ------------------------------------------------------------------ jobs
 def cmd_ingest(cfg: CloudConfig) -> int:
     _assert_runs_as(cfg.ingest_sa)
+    new_settings_hash()
     objects, first = forward_objects(cfg), load_forward_policy().forward_start
     now = CLOCK.now()
     today = MarketCalendar.exchange_date(now)
@@ -168,11 +205,11 @@ def cmd_ingest(cfg: CloudConfig) -> int:
         if s is None or now < data_ready_at(s):
             return 0
         # Start from the last snapshot, so earlier rows are kept and merged, never lost.
-        before = latest_manifest(objects, today)
+        before = latest_manifest(objects, today, skip=bad_snapshots())
         if before is not None:
             fetch_snapshot(objects, before, FORWARD_ROOT)
         run_download(client, FORWARD_ROOT, symbols=list(SYMBOLS), start=first, end=today,
-                     feed="sip", now=CLOCK.now)  # fmt: skip
+                     feed=FORWARD_FEED, now=CLOCK.now)  # fmt: skip
         cal = calendar_snapshot(first, ahead, fetch_sessions(client, first, ahead))
     data = ForwardInputs(FORWARD_ROOT)
     faults = {x: f for x in SYMBOLS if (f := data.fault(x, today)) is not None}
@@ -180,13 +217,19 @@ def cmd_ingest(cfg: CloudConfig) -> int:
     if faults and CLOCK.now() <= lock:
         alert("bad_data", f"{today} not sealed, will retry until the lock: {faults}")
         return 1
-    m = publish_snapshot(objects, FORWARD_ROOT, today, cal, CLOCK.now())
+    m = publish_snapshot(objects, FORWARD_ROOT, today, cal, CLOCK.now(),
+                         name_feed=forecast_settings.WRITE_NEW_FORMAT)  # fmt: skip
     info("ingest", f"snapshot {m.session} {m.attempt}: {len(m.files)} files")
+    if faults:
+        alert("bad_data", f"{today} sealed after the lock with faults, nobody can forecast "
+                          f"from it: {faults}")  # fmt: skip
+        return 1
     return 0
 
 
 def cmd_forecast(cfg: CloudConfig, *, publish: bool) -> int:
     _assert_runs_as(cfg.forecaster_sa)
+    settings_hash = new_settings_hash()
 
     def show(raw: bytes) -> tuple[Outcome, str]:
         info("not_published", raw.decode())
@@ -197,6 +240,7 @@ def cmd_forecast(cfg: CloudConfig, *, publish: bool) -> int:
             objects=forward_objects(cfg), frozen=load_forecasters(CONFIG),
             switches=switches(cfg), send=_publish(cfg) if publish else show, clock=CLOCK.now,
             lock_minutes=load_alpha_plan().lock_minutes, workdir=Path(tmp),
+            settings_hash=settings_hash,
         )  # fmt: skip
     if rep.session is not None:
         info("forecast", f"{rep.session}: sent {rep.issued}; waiting {rep.waiting}")
@@ -224,7 +268,11 @@ def cmd_digest(cfg: CloudConfig, *, dry_run_post: bool) -> int:
         if dry_run_post:
             info("digest", f"no scoreboard for {day} yet: nothing posted")
         return 2 if dry_run_post else 0
-    text = str(json.loads(raw)["text"])
+    board = json.loads(raw)
+    if board.get("scores") != "hidden":  # written by an image that still showed them
+        info("digest", f"the scoreboard for {day} may show running scores: not posted")
+        return 2 if dry_run_post else 0
+    text = str(board["text"])
     if dry_run_post:
         text = f"*[DRY RUN] approval copy, the daily digest is not live*\n{text}"
     elif not objects.create(sent, json.dumps({"at": CLOCK.now().isoformat()}).encode()):

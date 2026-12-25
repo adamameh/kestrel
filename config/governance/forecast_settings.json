@@ -1,0 +1,60 @@
+{
+ "feed": "sip",
+ "symbols": [
+  "QQQ",
+  "TLT",
+  "GLD",
+  "XLE"
+ ],
+ "forward_start": "2026-12-21",
+ "ready_after_minutes": 20.0,
+ "sip_lag_minutes": 16.0,
+ "lock_minutes": 60,
+ "checkpoints": {
+  "60": 0.005,
+  "120": 0.015,
+  "250": 0.03
+ },
+ "baselines": {
+  "up": "coin_flip",
+  "inside_1": "h001_band",
+  "inside_165": "h001_band",
+  "vol_high": "rolling_std",
+  "rv": "rolling_std"
+ },
+ "bands": {
+  "inside_1": 1.0,
+  "inside_165": 1.65
+ },
+ "probability_range": [
+  0.01,
+  0.99
+ ],
+ "vol_cut": {
+  "QQQ": 1.8183059767151015,
+  "TLT": 1.0737950166250039,
+  "GLD": 0.7120220598478556,
+  "XLE": 2.8087475905229935
+ },
+ "min_coverage": 0.85,
+ "step_minutes": 5.0,
+ "limits": {
+  "max_abs_return": 50.0,
+  "min_variance": 0.001,
+  "max_variance": 2500.0
+ },
+ "forecasters": {
+  "base_rate": "a7a2c762e3140d8d31e578100b84139c825eab521de874097b6e06f889e1c2ed",
+  "coin_flip": "14a8a77ff7b59f76e32d9c40c174f4cdbfbf49ef20a75a83208c6fa3ea2be465",
+  "ewma": "27047aa8155006d1cf1e4f09c42e3ae9d1ce425fd7012c52bac3213b7c13e828",
+  "h001_band": "bb4dfb4f8e91413b61200217f5dd9ea4118fe34b9c1a5b5c8200fae285e13d48",
+  "har_rv_log": "557df299849c0acea1a96d2d460e34c2054671d3c796abd27ef815164007632a",
+  "rolling_std": "43fe0a16b742cb23506551d5a138c41851413282461f121b3ffe2cc8b6d689ec"
+ },
+ "libraries": {
+  "arch": "9.0.0",
+  "numpy": "2.5.5",
+  "scipy": "1.18.1",
+  "statsmodels": "0.15.0"
+ }
+}

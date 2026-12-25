@@ -130,6 +130,16 @@ After 5A works end to end on the current 4 symbols, expand to the whole US marke
 check (automated at scale), and an owner-approved risk bucket before it can be traded.
 Adding symbols to the forward ledger adds tests, so it needs a new owner-approved alpha plan.
 
+## Phase 5B rules (owner, 2026-12-24)
+- Every AI idea and output is logged with the exact model version and its training cutoff.
+- An AI idea counts only on data dated after that cutoff and after the idea was logged. Earlier results
+  may be shown, labelled "possibly remembered", and are never evidence.
+- Every trial is logged: rejected, abandoned and crashed ones too.
+- An agent that reads the web gets no write access to the ledger, thresholds, scoring code or secrets,
+  enforced by its service account, not by its prompt.
+- Start with one agent plus a fixed checker (deterministic code, no LLM). A second agent needs a new
+  owner decision.
+
 ## Open questions (owner, before 5B builds filters)
 1. A forecast used as a strategy filter is LLM output that changes which orders the
    executor places. Rule 4 says no LLM output may reach the order path. Owner, 2026-12-22: filtered

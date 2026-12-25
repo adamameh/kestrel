@@ -41,6 +41,7 @@ from kestrel_ingest.lake import (
     year_bounds,
 )
 from kestrel_lake.forward import destination_problem
+from kestrel_lake.schemas import SIP_LAG
 
 __all__ = [
     "DEFAULT_SYMBOLS",
@@ -60,8 +61,6 @@ EARLIEST: Final = date(2016, 1, 1)  # Alpaca docs: historical data "Since 2016"
 # Upper bound for estimates: Alpaca returns 04:00-20:00 ET (960 minutes) per day.
 _MAX_BARS_PER_DAY: Final = 960
 _CALENDAR_LOOKAHEAD_DAYS: Final = 14
-# The free plan refuses SIP queries touching the last 15 minutes (Alpaca docs).
-SIP_LAG: Final = timedelta(minutes=16)
 # It is not known whether Alpaca filters actions by ex_date or process_date. Ask past the
 # end, then keep rows by ex_date, so an action processed weeks after it goes ex is found.
 ACTIONS_LOOKAHEAD: Final = timedelta(days=45)

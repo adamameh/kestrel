@@ -1,4 +1,7 @@
-"""Daily forecast scoreboard for Slack. Forecasts, not trades. Uncomputed = n/a."""
+"""Daily forecast scoreboard for Slack. Forecasts, not trades. Uncomputed = n/a.
+
+No running scores (docs/FORECAST_RULES.md): a row has no field for one. Between checkpoints
+it shows counts; at a checkpoint, the verdict the ledger recorded."""
 
 from __future__ import annotations
 
@@ -22,21 +25,7 @@ class ForecastRow:
     days: int
     unresolved: int
     missed: int | None
-    brier: float | None
-    log_loss: float | None
-    hit_rate: float | None
-    base_rate: float | None
-    qlike: float | None
-    mse: float | None
-    verdict: str | None  # last checkpoint's result, None before the first
-
-
-def _f(v: float | None, digits: int = 4) -> str:
-    return NA if v is None else f"{v:.{digits}f}"
-
-
-def _pct(v: float | None) -> str:
-    return NA if v is None else f"{100 * v:.1f}%"
+    verdict: str | None  # the recorded checkpoint results, None before the first
 
 
 def render_forecast_digest(
@@ -48,12 +37,11 @@ def render_forecast_digest(
         lines.append("REHEARSAL: local ledger, not counted")
     if not rows:
         lines.append("No forecasters registered.")
+    else:
+        lines.append("Scores are shown only at checkpoints.")
     for r in rows:
-        loss = (f"QLIKE {_f(r.qlike)} | MSE {_f(r.mse)}" if r.target == "rv" else
-                f"Brier {_f(r.brier)} | log loss {_f(r.log_loss)} | "
-                f"hit {_pct(r.hit_rate)} vs base {_pct(r.base_rate)}")  # fmt: skip
         lines += [
-            f"{clean(r.forecaster)} / {clean(r.target)}: {r.days} days | {loss}",
+            f"{clean(r.forecaster)} / {clean(r.target)}: {r.days} days",
             f"  unresolved {r.unresolved}, missed {NA if r.missed is None else r.missed} | "
             f"beats baseline: {clean(r.verdict) if r.verdict else f'{NA} (no checkpoint yet)'}",
         ]
